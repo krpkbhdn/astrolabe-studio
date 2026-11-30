@@ -18,8 +18,6 @@ sealed interface WebAction {
     data object Zoom100 : WebAction
     data object ZoomIn : WebAction
     data object ZoomOut : WebAction
-    data object CloseMenu : WebAction
-    data object StopPick : WebAction
     data object StartRegion : WebAction
     data object CancelRegion : WebAction
     data object EscapeAnnotation : WebAction
@@ -44,6 +42,9 @@ data class HotKeyModes(
     val marksSelected: Boolean = false,
 )
 
+/** Anything Esc could end; which one goes first is [escapeStep]'s decision, made by the state. */
+private fun HotKeyModes.escapable() = regionSelecting || menuOpen || picking || annotating
+
 /** [swallow]: the key was taken (or is the typed/released echo of one that was), so the page must not see it. */
 data class HotKeyOutcome(val action: WebAction?, val swallow: Boolean)
 
@@ -57,9 +58,9 @@ object WebHotKeys {
         if (modifiers and FOREIGN_MODIFIERS != 0) return null
         if (pageEditing && modes.interaction) return null
         val shift = modifiers and InputEvent.SHIFT_DOWN_MASK != 0
-        if (key == KeyEvent.VK_ESCAPE) return if (shift) null else escape(modes)
+        if (key == KeyEvent.VK_ESCAPE) return if (shift || !modes.escapable()) null else WebAction.EscapeAnnotation
         if (key == KeyEvent.VK_ENTER && modes.commentReady && !shift) return WebAction.CommentSelection
-        if (MarkSelection.deletesOnKey(key, shift, modes.marksSelected, textFocused = false)) return WebAction.DeleteMarks
+        if (MarkSelection.deletesOnKey(key, shift, modes.marksSelected)) return WebAction.DeleteMarks
         return globalKey(key, shift)
     }
 
@@ -68,17 +69,6 @@ object WebHotKeys {
         modifiers and (InputEvent.ALT_DOWN_MASK or InputEvent.META_DOWN_MASK) != 0 -> null
         modifiers and (InputEvent.CTRL_DOWN_MASK or InputEvent.SHIFT_DOWN_MASK) != 0 -> WebAction.HardReload
         else -> WebAction.Reload
-    }
-
-    /** Nearest thing to close first, in the order [escapeStep] defines; null leaves Esc to the page. */
-    private fun escape(modes: HotKeyModes): WebAction? = when (
-        escapeStep(EscapeState(modes.regionSelecting, modes.menuOpen, false, modes.picking, modes.annotating))
-    ) {
-        EscapeStep.REGION -> WebAction.CancelRegion
-        EscapeStep.POPOVER -> WebAction.CloseMenu
-        EscapeStep.PICK -> WebAction.StopPick
-        EscapeStep.GESTURE, EscapeStep.SELECTION, EscapeStep.TOOL_TO_POINTER -> WebAction.EscapeAnnotation
-        EscapeStep.PASS_TO_PAGE -> null
     }
 
     private fun globalKey(key: Int, shift: Boolean): WebAction? = when (key) {

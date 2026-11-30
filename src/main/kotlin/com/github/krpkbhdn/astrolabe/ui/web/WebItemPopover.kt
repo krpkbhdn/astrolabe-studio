@@ -82,7 +82,7 @@ fun WebItemPopover(view: WebView, viewport: PageViewport) {
             if (state != null) Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 IconButton(Icons.Edit, { view.pinEditAnchor = with(density) { Offset(at.x.dp.toPx(), at.y.dp.toPx()) }; state.editItem(view, item) }, tooltip = "Edit")
                 IconButton(Icons.Search, { state.selectItem(view, item) }, tooltip = "Go to")
-                IconButton(Icons.Trash, { actions.delete(view, item) { state.delete(view, it) } }, tooltip = "Delete", tint = colors.danger)
+                IconButton(Icons.Trash, { state.delete(view, item) }, tooltip = "Delete", tint = colors.danger)
             }
         }
     }

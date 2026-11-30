@@ -79,4 +79,18 @@ class WebViewPoolTest {
         assertThat(hosts.getValue(1).closed).isTrue()
         assertThat(pool.find(2)).isNotNull()
     }
+
+    @Test
+    fun `a browser with screenshots still to take is never evicted or closed as idle`() {
+        open(1).annotations.shots.mark(7)
+        open(2)
+
+        open(3)
+
+        assertThat(pool.find(1)).isNotNull()
+        assertThat(pool.find(2)).isNull()
+        clock.nowMillis += Duration.ofMinutes(11).toMillis()
+        pool.closeIdle()
+        assertThat(pool.find(1)).isNotNull()
+    }
 }

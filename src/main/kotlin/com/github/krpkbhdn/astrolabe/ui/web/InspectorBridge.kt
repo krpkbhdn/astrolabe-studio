@@ -1,5 +1,6 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
+import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import tools.jackson.databind.json.JsonMapper
 
 data class AnnotationAnchor(
@@ -55,6 +56,18 @@ object InspectorBridge {
             "similar" to toggles.similar,
             "spacing" to toggles.spacing.map { it.name },
             "contrast" to toggles.contrast,
+        ),
+    )
+
+    /** The service's annotation limits, so the page stops drawing where the service would refuse; sent before the first pins of every document. */
+    fun setLimits(limits: AnnotationLimits): String = call(
+        "setLimits",
+        mapOf(
+            "maxShapes" to limits.maxShapes(),
+            "maxCovers" to limits.maxCovers(),
+            "maxTargets" to limits.maxTargets(),
+            "maxPoints" to limits.maxPoints(),
+            "maxRel" to limits.maxRel(),
         ),
     )
 

@@ -58,13 +58,14 @@ class WebState(
     private val prepareBrowser: (() -> Unit)? = null,
     clock: Clock = Clock.systemUTC(),
     teamOptions: (projectId: Long) -> TeamOptions = { TeamOptions.NONE },
+    private val ioContext: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.IO,
 ) {
     private val drafts = WebDrafts(service, scope, reportError)
     private val context = WebContextActions(scope, notify = reportError) { view, target -> drafts.captureAtPick(view, target) }
     private val annotations = WebAnnotations(
-        service, reviewService::limits, { service.annotationLimits().maxShapes() }, scope, reportError, ::stopPicking, canShoot = { screenshots.photographable(it) }, pushPins = { events.pushPins(it) },
+        service, reviewService::limits, scope, reportError, ::stopPicking, canShoot = { screenshots.photographable(it) }, pushPins = { events.pushPins(it) },
     )
-    private val events: WebPageEvents = WebPageEvents(service, drafts, scope, reportError, context, annotations)
+    private val events: WebPageEvents = WebPageEvents(service, drafts, scope, reportError, context, annotations, service::annotationLimits)
     private val delivery = WebDelivery(service, enqueue, startSession, live, scope, reportError, teamOptions) { projectId ->
         pool.find(projectId)?.let { annotations.flush(it) }
     }
@@ -231,8 +232,6 @@ class WebState(
             WebAction.Zoom100 -> if (!view.device.responsive) view.device = view.device.copy(zoom = DeviceZoom.Percent(PERCENT_100))
             WebAction.ZoomIn -> zoomStep(1)
             WebAction.ZoomOut -> zoomStep(-1)
-            WebAction.CloseMenu -> closeMenu(view)
-            WebAction.StopPick -> stopPicking(view)
             is WebAction.Screenshot -> screenshots.capture(view, action.area)
             WebAction.StartRegion -> startRegion(view)
             WebAction.CancelRegion -> view.regionSelecting = false
@@ -256,7 +255,7 @@ class WebState(
         }
     }
 
-    /** Esc on the canvas ends the nearest thing first, in the order [escapeStep] defines; the "Press Q" hint of a selected mark goes first and leaves the mark selected. */
+    /** Esc on the canvas (the one place that decides) ends the nearest thing first, in the order [escapeStep] defines; the "Press Q" hint of a selected mark goes first and leaves the mark selected. */
     private fun escapeAnnotation(view: WebView) {
         if (view.annotations.existingHint) return annotations.endChip(view)
         when (escapeStep(view.annotations.escapeState(view.regionSelecting, view.contextMenu != null, view.toggles.pick))) {
@@ -342,7 +341,7 @@ class WebState(
 
     fun requestInspect(view: WebView, selector: String, reason: String) = context.requestInspect(view, selector, reason)
 
-    fun deleteOnKey(view: WebView, item: WebItem, key: Key, modified: Boolean): Boolean = ItemKeys.onKey(view, item, key, modified) { delete(view, it) }
+    fun deleteOnKey(view: WebView, item: WebItem, key: Key, modified: Boolean): Boolean = ItemKeys.onKey(item, key, modified) { delete(view, it) }
 
     fun editStyle(view: WebView, property: String, value: String) = drafts.editStyle(view, property, value)
 
@@ -366,7 +365,16 @@ class WebState(
 
     fun setStatus(item: WebItem, status: WebItemStatus) = guarded { service.setStatus(item.id(), status) }
 
-    fun delete(view: WebView, item: WebItem) = guarded { service.deleteItem(view.projectId, item.id()) }
+    fun delete(view: WebView, item: WebItem) {
+        view.annotations.shots.cancel(item.id())   // a shot still pending for a deleted item would be a ghost
+        scope.launch {
+            runGuarded(reportError) {
+                ioContext.io { service.deleteItem(view.projectId, item.id()) }
+                view.itemPopover = null
+                if (view.selectedItemId == item.id()) view.selectedItemId = null
+            }
+        }
+    }
 
     fun approve(revision: WebRevision) = guarded { service.approve(revision.id()) }
 

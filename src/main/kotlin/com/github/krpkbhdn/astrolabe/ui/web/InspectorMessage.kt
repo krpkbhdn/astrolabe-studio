@@ -1,5 +1,6 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
+import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
@@ -90,16 +91,18 @@ sealed interface InspectorMessage {
         private val LARGE_PREFIXES = listOf("{\"type\":\"selection\"", "{\"type\":\"shapeAnchored\"", "{\"type\":\"captureBoxes\"")
 
         /** Only the types that carry whole elements or shapes may be big; the page puts `type` first. */
-        fun maxChars(json: String): Int = if (LARGE_PREFIXES.any(json::startsWith)) MAX_LARGE_MESSAGE_CHARS else MAX_MESSAGE_CHARS
+        fun maxChars(json: String): Int = if (isLarge(json)) MAX_LARGE_MESSAGE_CHARS else MAX_MESSAGE_CHARS
+
+        fun isLarge(json: String): Boolean = LARGE_PREFIXES.any(json::startsWith)
 
         private val mapper = JsonMapper.builder().build()
 
-        /** Untrusted page input: returns null for anything malformed, oversized or of the wrong type, never throws. */
-        fun parse(json: String?): InspectorMessage? {
+        /** Untrusted page input: returns null for anything malformed, oversized or of the wrong type, never throws. [limits] bound what a page may report in one message. */
+        fun parse(json: String?, limits: AnnotationLimits): InspectorMessage? {
             if (json == null || json.length > maxChars(json)) return null
             return try {
                 val root = mapper.readTree(json)
-                if (root == null || !root.isObject) null else InspectorMessageReader.read(root)
+                if (root == null || !root.isObject) null else InspectorMessageReader.read(root, limits)
             } catch (_: Exception) {
                 null
             } catch (_: StackOverflowError) {
@@ -122,15 +125,12 @@ private object InspectorMessageReader {
     private const val MAX_MARK_IDS = 200
     private const val MAX_SIMILAR = 100_000
     private const val MAX_SHAPE_WIDTH = 100.0
-    // bounds on what an untrusted page may report; the service's own limits decide what is saved
-    private const val MAX_COVERS = 10
-    private const val MAX_TARGETS = 200
-    private const val MAX_SHAPE_POINTS = 512
     private val SHAPE_TYPES = setOf("freehand", "rect", "ellipse", "arrow", "ring")
+    // hostile-input bounds that are not service limits
     private const val MAX_COORDINATE = 1e6
     private const val MAX_ID_DIGITS = 18
 
-    fun read(node: JsonNode): InspectorMessage? = when (text(node, "type", 50)) {
+    fun read(node: JsonNode, limits: AnnotationLimits): InspectorMessage? = when (text(node, "type", 50)) {
         "ready" -> InspectorMessage.Ready(text(node, "url", MAX_URL).orEmpty(), text(node, "title", MAX_TITLE).orEmpty())
         "navigated" -> InspectorMessage.Navigated(text(node, "url", MAX_URL).orEmpty(), text(node, "title", MAX_TITLE).orEmpty())
         "hover" -> target(node)?.let { InspectorMessage.Hover(it) }
@@ -142,9 +142,9 @@ private object InspectorMessageReader {
         "annotationHover" -> idOf(node)?.let { InspectorMessage.AnnotationHover(it, rect(node, "rect")) }
         "annotationLeave" -> InspectorMessage.AnnotationLeave
         "editing" -> InspectorMessage.Editing(flag(node, "on"))
-        "shapeAnchored" -> shapeAnchored(node)
-        "selection" -> selection(node)
-        "captureBoxes" -> captureBoxes(node)
+        "shapeAnchored" -> shapeAnchored(node, limits)
+        "selection" -> selection(node, limits)
+        "captureBoxes" -> captureBoxes(node, limits)
         "markHit" -> InspectorMessage.MarkHit(uuid(node), node.get("id")?.takeIf { !it.isNull }?.let { itemId(it) })
         "marksIntersect" -> InspectorMessage.MarksIntersect(uuid(node), list(node, "ids", MAX_MARK_IDS, objects = false).map { itemId(it) })
         "markBoxes" -> InspectorMessage.MarkBoxes(
@@ -155,8 +155,8 @@ private object InspectorMessageReader {
         else -> null
     }
 
-    private fun shapeAnchored(node: JsonNode): InspectorMessage.ShapeAnchored {
-        val reqId = token(node, "reqId", MAX_VALUE) ?: error("missing reqId")
+    private fun shapeAnchored(node: JsonNode, limits: AnnotationLimits): InspectorMessage.ShapeAnchored {
+        val reqId = uuid(node)
         val hits = node.get("hits")?.takeIf { !it.isNull }?.let { list(node, "hits", MAX_MARK_IDS, objects = false).map { id -> itemId(id) } }
         val s = obj(node, "shape") ?: return InspectorMessage.ShapeAnchored(reqId, null, hits)
         val type = (token(s, "type", MAX_VALUE) ?: error("missing type")).lowercase()   // the page names it upper case
@@ -166,16 +166,16 @@ private object InspectorMessageReader {
         return InspectorMessage.ShapeAnchored(
             reqId,
             ShapeTarget(
-                type, points(s, "rel"), points(s, "doc"), width,
+                type, points(s, "rel", limits.maxPoints(), limits.maxRel()), points(s, "doc", limits.maxPoints()), width,
                 targetOf(obj(s, "anchor") ?: error("missing anchor")) ?: error("bad anchor"),
-                targets(s, "covers", MAX_COVERS),
+                targets(s, "covers", limits.maxCovers()),
             ),
             hits,
         )
     }
 
-    private fun selection(node: JsonNode): InspectorMessage.Selection {
-        val elements = targets(node, "elements", MAX_TARGETS)
+    private fun selection(node: JsonNode, limits: AnnotationLimits): InspectorMessage.Selection {
+        val elements = targets(node, "elements", limits.maxTargets())
         val count = node.get("count")
         require(count != null && count.isIntegralNumber)
         val container = node.get("container")?.takeIf { !it.isNull }?.let { targetOf(it) ?: error("bad container") }
@@ -183,14 +183,14 @@ private object InspectorMessageReader {
         return InspectorMessage.Selection(elements, count.asInt().coerceIn(0, MAX_SIMILAR), flag(node, "capped"), rect(node, "bbox"), container, dropped)
     }
 
-    private fun captureBoxes(node: JsonNode): InspectorMessage.CaptureBoxes {
-        val reqId = token(node, "reqId", MAX_VALUE) ?: error("missing reqId")
-        val targets = list(node, "targets", MAX_TARGETS).map {
+    private fun captureBoxes(node: JsonNode, limits: AnnotationLimits): InspectorMessage.CaptureBoxes {
+        val reqId = uuid(node)
+        val targets = list(node, "targets", limits.maxTargets()).map {
             val n = it.get("number")
             require(n != null && n.isIntegralNumber)
-            InspectorMessage.BoxTarget(Rect(number(it, "x"), number(it, "y"), number(it, "w"), number(it, "h")), n.asInt().coerceIn(0, MAX_TARGETS))
+            InspectorMessage.BoxTarget(Rect(number(it, "x"), number(it, "y"), number(it, "w"), number(it, "h")), n.asInt().coerceIn(0, limits.maxTargets()))
         }
-        return InspectorMessage.CaptureBoxes(reqId, targets)   // an older page's `shapes` field is ignored
+        return InspectorMessage.CaptureBoxes(reqId, targets)
     }
 
     private fun list(node: JsonNode, name: String, max: Int, objects: Boolean = true): List<JsonNode> {
@@ -214,10 +214,11 @@ private object InspectorMessageReader {
         return id
     }
 
-    private fun points(node: JsonNode, name: String): List<ShapePoint> {
+    /** [bound] clamps the coordinates (relative ones are fractions of the anchor box). */
+    private fun points(node: JsonNode, name: String, max: Int, bound: Double = MAX_COORDINATE): List<ShapePoint> {
         val v = node.get(name)
-        require(v != null && v.isArray && v.size() <= MAX_SHAPE_POINTS)
-        return v.asIterable().map { ShapePoint(number(it, "x"), number(it, "y")) }
+        require(v != null && v.isArray && v.size() <= max)
+        return v.asIterable().map { ShapePoint(number(it, "x").coerceIn(-bound, bound), number(it, "y").coerceIn(-bound, bound)) }
     }
 
     /** More than [max] entries rejects the message: a page that over-reports is not trusted. */

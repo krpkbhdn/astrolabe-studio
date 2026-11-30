@@ -22,6 +22,7 @@ import com.github.krpkbhdn.astrolabe.web.BrowserLimits
 import com.github.krpkbhdn.astrolabe.web.ElementAnchor
 import com.github.krpkbhdn.astrolabe.web.WebFeedback
 import com.github.krpkbhdn.astrolabe.web.DeviceCategory
+import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import com.github.krpkbhdn.astrolabe.web.WebItem
 import com.github.krpkbhdn.astrolabe.web.WebViewport
 import com.github.krpkbhdn.astrolabe.web.WebItemStatus
@@ -69,6 +70,7 @@ class WebStateTest {
     init {
         `when`(service.subscribe(any())).thenReturn(Runnable { })
         `when`(reviews.subscribe(any())).thenReturn(Runnable { })
+        `when`(service.annotationLimits()).thenReturn(AnnotationLimits(20, 10, 200, 512, 4.0))
         `when`(service.browserLimits()).thenReturn(BrowserLimits(3, Duration.ofMinutes(10)))
     }
 
@@ -720,7 +722,7 @@ class WebStateTest {
         state.perform(view, WebAction.StickyPick)
         assertThat(view.stickyPick).isTrue()
         assertThat(view.toggles.pick).isTrue()
-        state.perform(view, WebAction.StopPick)
+        state.perform(view, WebAction.EscapeAnnotation)
         assertThat(view.stickyPick).isFalse()
         assertThat(view.toggles.pick).isFalse()
     }
@@ -765,7 +767,7 @@ class WebStateTest {
         state.requestInspect(view, "button.save", REASON_FEEDBACK)
         view.contextMenu = ContextMenuState(0.0, 0.0, Offset.Zero, emptyList(), quick = true)
 
-        state.perform(view, WebAction.CloseMenu)
+        state.perform(view, WebAction.EscapeAnnotation)
         emit(pickJson().replace("\"type\":\"pick\"", "\"type\":\"inspect\",\"reason\":\"feedback\""))
         emit("""{"type":"editing","on":true}""")
         await { view.pageEditing }
@@ -780,7 +782,7 @@ class WebStateTest {
         view.beginDraft(ElementTarget("div.card", "", "div", "", emptyList(), "", "", null, null, emptyMap(), null, null, null, null))
         view.contextMenu = ContextMenuState(0.0, 0.0, Offset.Zero, emptyList(), feedback = true)
 
-        state.perform(view, WebAction.CloseMenu)
+        state.perform(view, WebAction.EscapeAnnotation)
 
         assertThat(view.contextMenu).isNull()
         assertThat(view.picked).isNull()
@@ -995,5 +997,42 @@ class WebStateTest {
 
         assertThat(view.regionSelecting).isFalse()
         assertThat(host.screenshotCalls).isEmpty()
+    }
+
+    /** A state on a test dispatcher (also for the service call), so a delete finishes at [kotlinx.coroutines.test.TestScope.runCurrent], not by timing. */
+    private fun deterministic(testScope: kotlinx.coroutines.test.TestScope): WebState {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScope.testScheduler)
+        return WebState(service, { host }, { _, _ -> }, { _, _, _, _, _ -> }, { liveSessions }, CoroutineScope(dispatcher), { errors += it }, reviews, { _, _ -> }, { confirms += it }, { availability }, ioContext = dispatcher)
+    }
+
+    @Test
+    fun `deleting an item cancels its pending shot and then clears the selection`() = kotlinx.coroutines.test.runTest {
+        val local = deterministic(this)
+        val view = local.view(1)
+        view.selectedItemId = 7
+        view.annotations.shots.mark(7)
+
+        local.delete(view, item(7))
+        assertThat(view.annotations.shots.isEmpty()).isTrue()
+        testScheduler.runCurrent()
+
+        assertThat(view.selectedItemId).isNull()
+        verify(service).deleteItem(1L, 7L)
+        local.close()
+    }
+
+    @Test
+    fun `a failed delete keeps the selection and tells the user`() = kotlinx.coroutines.test.runTest {
+        val local = deterministic(this)
+        val view = local.view(1)
+        view.selectedItemId = 7
+        org.mockito.Mockito.doThrow(IllegalStateException("gone")).`when`(service).deleteItem(1L, 7L)
+
+        local.delete(view, item(7))
+        testScheduler.runCurrent()
+
+        assertThat(errors).isNotEmpty()
+        assertThat(view.selectedItemId).isEqualTo(7)
+        local.close()
     }
 }

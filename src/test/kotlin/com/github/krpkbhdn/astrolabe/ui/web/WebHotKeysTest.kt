@@ -43,13 +43,6 @@ class WebHotKeysTest {
     }
 
     @Test
-    fun `Esc cancels the region overlay before the menu and the pick`() {
-        val all = HotKeyModes(picking = true, menuOpen = true, regionSelecting = true)
-        assertThat(resolve(KeyEvent.VK_ESCAPE, modes = all)).isEqualTo(WebAction.CancelRegion)
-        assertThat(resolve(KeyEvent.VK_ESCAPE, modes = all.copy(regionSelecting = false))).isEqualTo(WebAction.CloseMenu)
-    }
-
-    @Test
     fun `a chord with Ctrl Alt or Meta passes through`() {
         listOf(InputEvent.CTRL_DOWN_MASK, InputEvent.ALT_DOWN_MASK, InputEvent.META_DOWN_MASK).forEach {
             assertThat(resolve(KeyEvent.VK_I, it)).isNull()
@@ -65,11 +58,24 @@ class WebHotKeysTest {
     }
 
     @Test
-    fun `Esc closes the nearest thing first and reaches the page only when no mode is active`() {
-        val all = HotKeyModes(picking = true, menuOpen = true)
-        assertThat(resolve(KeyEvent.VK_ESCAPE, modes = all)).isEqualTo(WebAction.CloseMenu)
-        assertThat(resolve(KeyEvent.VK_ESCAPE, modes = all.copy(menuOpen = false))).isEqualTo(WebAction.StopPick)
+    fun `Esc is handed to the state whenever anything is active and to the page otherwise`() {
+        listOf(
+            HotKeyModes(regionSelecting = true), HotKeyModes(menuOpen = true), HotKeyModes(picking = true), HotKeyModes(annotating = true),
+            HotKeyModes(interaction = false, picking = true), HotKeyModes(picking = true, annotating = true),
+        ).forEach { assertThat(resolve(KeyEvent.VK_ESCAPE, modes = it)).describedAs(it.toString()).isEqualTo(WebAction.EscapeAnnotation) }
         assertThat(resolve(KeyEvent.VK_ESCAPE)).isNull()
+        assertThat(resolve(KeyEvent.VK_ESCAPE, shift, HotKeyModes(picking = true))).isNull()
+    }
+
+    @Test
+    fun `Enter comments the selection only when it is ready and no Shift or Ctrl is held`() {
+        val ready = HotKeyModes(commentReady = true)
+        assertThat(resolve(KeyEvent.VK_ENTER, modes = ready)).isEqualTo(WebAction.CommentSelection)
+        assertThat(resolve(KeyEvent.VK_ENTER)).isNull()
+        assertThat(resolve(KeyEvent.VK_ENTER, shift, ready)).isNull()
+        assertThat(resolve(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK, ready)).isNull()
+        assertThat(resolve(KeyEvent.VK_ENTER, modes = ready, editing = true)).describedAs("a page text input keeps its Enter").isNull()
+        assertThat(resolve(KeyEvent.VK_ENTER, modes = ready.copy(interaction = false), editing = true)).isEqualTo(WebAction.CommentSelection)
     }
 
     @Test
@@ -127,11 +133,6 @@ class WebHotKeysTest {
         assertThat(escapeStep(EscapeState(selectionNonEmpty = true, tool = WebTool.PEN))).isEqualTo(EscapeStep.SELECTION)
         assertThat(escapeStep(EscapeState(tool = WebTool.PEN))).isEqualTo(EscapeStep.TOOL_TO_POINTER)
         assertThat(escapeStep(EscapeState())).isEqualTo(EscapeStep.PASS_TO_PAGE)
-    }
-
-    @Test
-    fun `Esc ends a plain pick in any mode`() {
-        assertThat(resolve(KeyEvent.VK_ESCAPE, modes = HotKeyModes(interaction = false, picking = true))).isEqualTo(WebAction.StopPick)
     }
 
     @Test

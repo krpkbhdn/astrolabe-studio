@@ -48,15 +48,4 @@ class WebPinActionsTest {
         actions.emphasiseSelection(view)
         assertThat(host.scripts.last()).contains("\"\"")
     }
-
-    @Test
-    fun `delete removes the item and closes the popover and selection`() {
-        val removed = mutableListOf<WebItem>()
-        view.selectedItemId = 7
-        view.itemPopover = ItemPopoverState("7", null)
-        actions.delete(view, item, removed::add)
-        assertThat(removed).containsExactly(item)
-        assertThat(view.itemPopover).isNull()
-        assertThat(view.selectedItemId).isNull()
-    }
 }

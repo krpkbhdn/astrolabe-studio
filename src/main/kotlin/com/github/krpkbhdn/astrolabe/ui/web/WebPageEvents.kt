@@ -3,6 +3,7 @@ package com.github.krpkbhdn.astrolabe.ui.web
 import com.github.krpkbhdn.astrolabe.ui.state.io
 import com.github.krpkbhdn.astrolabe.ui.state.runGuarded
 import com.github.krpkbhdn.astrolabe.ui.web.browser.PageEvent
+import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import com.github.krpkbhdn.astrolabe.web.WebItem
 import com.github.krpkbhdn.astrolabe.web.WebReviewService
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +27,7 @@ internal class WebPageEvents(
     private val reportError: (String) -> Unit,
     private val context: WebContextActions,
     private val annotations: WebAnnotations,
+    private val limits: () -> AnnotationLimits,
     private val pinActions: WebPinActions = WebPinActions(),
 ) {
     suspend fun onEvent(view: WebView, event: PageEvent) {
@@ -36,7 +38,7 @@ internal class WebPageEvents(
                 view.addConsole(ConsoleLine(ConsoleLevel.ERROR, message, event.url, 0, System.currentTimeMillis()))
                 reportError(message)
             }
-            is PageEvent.Inspector -> withContext(Dispatchers.Default) { InspectorMessage.parse(event.json) }?.let { onInspector(view, it) }
+            is PageEvent.Inspector -> withContext(Dispatchers.Default) { InspectorMessage.parse(event.json, limits()) }?.let { onInspector(view, it) }
         }
     }
 
@@ -55,7 +57,11 @@ internal class WebPageEvents(
      * knows no options or pins yet) also pushes the options and the pins unconditionally; otherwise nothing is sent when nothing changed.
      */
     suspend fun refreshPage(view: WebView, newPage: Boolean = false) {
-        if (newPage) annotations.documentChanged(view)
+        if (newPage) {
+            annotations.documentChanged(view)
+            view.lastPins = null   // the new document knows no pins, even when the early return below skips the push
+            view.host.runScript(InspectorBridge.setLimits(limits()))
+        }
         val key = view.pageKey
         val items = if (key == null) emptyList() else io { service.items(view.projectId, key) }
         if (pageKeyOf(view.host.page.value.url) != key) return
@@ -99,7 +105,7 @@ internal class WebPageEvents(
             is InspectorMessage.Editing -> view.pageEditing = message.on
             is InspectorMessage.ShapeAnchored -> annotations.onAnchored(view, message)
             is InspectorMessage.Selection -> annotations.onSelection(view, message)
-            is InspectorMessage.CaptureBoxes -> annotations.onBoxes(view, message)
+            is InspectorMessage.CaptureBoxes -> annotations.onMarkReply(view, message.reqId, message)
             is InspectorMessage.MarkHit -> annotations.onMarkReply(view, message.reqId, message)
             is InspectorMessage.MarksIntersect -> annotations.onMarkReply(view, message.reqId, message)
             is InspectorMessage.MarkBoxes -> annotations.onMarkReply(view, message.reqId, message)

@@ -18,22 +18,22 @@ class ItemKeysTest {
     }
 
     @Test
-    fun `plain delete removes the item and clears the selection`() {
-        assertThat(ItemKeys.onKey(view, item, Key.Delete, false, deleted::add)).isTrue()
+    fun `plain delete asks for the removal and leaves the selection to the outcome`() {
+        assertThat(ItemKeys.onKey(item, Key.Delete, false, deleted::add)).isTrue()
         assertThat(deleted).containsExactly(item)
-        assertThat(view.selectedItemId).isNull()
+        assertThat(view.selectedItemId).isEqualTo(7)
     }
 
     @Test
     fun `delete with a modifier is ignored`() {
-        assertThat(ItemKeys.onKey(view, item, Key.Delete, true, deleted::add)).isFalse()
+        assertThat(ItemKeys.onKey(item, Key.Delete, true, deleted::add)).isFalse()
         assertThat(deleted).isEmpty()
     }
 
     @Test
     fun `backspace and other keys never delete`() {
-        assertThat(ItemKeys.onKey(view, item, Key.Backspace, false, deleted::add)).isFalse()
-        assertThat(ItemKeys.onKey(view, item, Key.A, false, deleted::add)).isFalse()
+        assertThat(ItemKeys.onKey(item, Key.Backspace, false, deleted::add)).isFalse()
+        assertThat(ItemKeys.onKey(item, Key.A, false, deleted::add)).isFalse()
         assertThat(deleted).isEmpty()
         assertThat(view.selectedItemId).isEqualTo(7)
     }

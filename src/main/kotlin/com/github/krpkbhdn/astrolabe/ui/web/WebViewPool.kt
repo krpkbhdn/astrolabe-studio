@@ -8,7 +8,7 @@ import kotlinx.coroutines.Job
 
 /**
  * The live browsers, one per project. At most `maxLiveBrowsers` stay open (least recently shown goes first) and a browser hidden
- * longer than `idleBrowserTtl` is closed. A browser that is shown or holds an unsaved draft is never closed.
+ * longer than `idleBrowserTtl` is closed. A browser that is shown, holds an unsaved draft or has screenshots still to take is never closed.
  */
 internal class WebViewPool(
     private val hostFactory: () -> WebPageHost,
@@ -74,5 +74,5 @@ internal class WebViewPool(
         }
     }
 
-    private fun evictable(view: WebView) = !view.shown && !view.draftDirty
+    private fun evictable(view: WebView) = !view.shown && !view.draftDirty && view.annotations.shots.isEmpty()
 }

@@ -1,5 +1,6 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
+import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -77,5 +78,20 @@ class InspectorBridgeTest {
     @Test
     fun captureBoxesCarriesItsRequestId() {
         assertThat(InspectorBridge.captureBoxes("r-1")).isEqualTo("try{window.__astrolabe&&window.__astrolabe.captureBoxes(\"r-1\")}catch(e){}")
+    }
+
+    @Test
+    fun markQueriesCallThePageApi() {
+        assertThat(InspectorBridge.hitMark("r", 1.0, 2.0)).contains("""hitMark("r",1.0,2.0)""")
+        assertThat(InspectorBridge.setSelectedMarks(listOf(3L, 4L))).contains("setSelectedMarks([3,4])")
+        assertThat(InspectorBridge.markBoxes("r", listOf(3L))).contains("""markBoxes("r",[3])""")
+        assertThat(InspectorBridge.intersectingMarks("r", "RECT", listOf(PointDto(1.0, 2.0)), 3.0))
+            .contains("""intersectingMarks("r",{"type":"RECT","points":[{"x":1.0,"y":2.0}],"width":3.0})""")
+    }
+
+    @Test
+    fun theServiceLimitsAreHandedToThePage() {
+        assertThat(InspectorBridge.setLimits(AnnotationLimits(20, 10, 200, 512, 4.0)))
+            .contains("""setLimits({"maxShapes":20,"maxCovers":10,"maxTargets":200,"maxPoints":512,"maxRel":4.0})""")
     }
 }
