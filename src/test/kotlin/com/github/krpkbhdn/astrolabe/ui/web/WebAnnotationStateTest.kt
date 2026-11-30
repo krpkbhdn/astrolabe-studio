@@ -8,7 +8,7 @@ class WebAnnotationStateTest {
     private val element = ElementTarget("a", "/a", "a", "", emptyList(), "", "", null, null, emptyMap(), null, null, null, null)
 
     private fun selected(state: AnnotationState) {
-        state.selection = SelectionInfo(listOf(element), 1, false, Rect(1.0, 2.0, 3.0, 4.0))
+        state.selection = SelectionInfo(listOf(element), 1, Rect(1.0, 2.0, 3.0, 4.0))
     }
 
     @Test
@@ -49,8 +49,9 @@ class WebAnnotationStateTest {
         assertThat(state.selection.isEmpty).isTrue()
         assertThat(state.gesture).isNull()
         assertThat(state.tool).isEqualTo(WebTool.RECT)
+        state.tool = WebTool.POINTER
         state.drawing = PendingDrawing().requested("d1", AnchorRequest(WebShape.Type.RING, listOf(GesturePoint(1f, 1f)), 3.0))
-        assertThat(state.active).isTrue()
+        assertThat(state.active).describedAs("a mark still waiting for the page owns no Esc").isFalse()
         state.reset()
         assertThat(state.drawing.isEmpty).isTrue()
     }

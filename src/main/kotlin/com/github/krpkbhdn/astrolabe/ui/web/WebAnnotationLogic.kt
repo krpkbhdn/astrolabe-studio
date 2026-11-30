@@ -78,16 +78,11 @@ internal enum class QuickRoute {
 
 /** Pure chip transitions. */
 internal object ChipLifecycle {
-    fun marked(itemId: Long, fresh: Boolean = true): ChipState = ChipState.Hint(itemId, fresh)
-
     /** Only a fresh hint turns into an input by typing. */
     fun typed(state: ChipState): ChipState = if (state is ChipState.Hint && state.fresh) ChipState.Input(state.itemId) else state
 
     /** A hint lives as long as what it comments on is selected (no timer): it goes with the selection, an input being typed stays. */
     fun selectionCleared(state: ChipState): ChipState = if (state is ChipState.Hint) ChipState.Hidden else state
-
-    /** A new gesture, Esc or a saved comment ends the chip; the caller commits an open input first. */
-    fun ended(): ChipState = ChipState.Hidden
 }
 
 /** Items whose shapes changed since their last annotated screenshot; shots are taken only when the feedback is sent, never per change. */
@@ -98,11 +93,13 @@ internal class ShotTracker {
 
     @Synchronized fun cancel(id: Long) { dirty.remove(id) }
 
+    @Synchronized fun isEmpty(): Boolean = dirty.isEmpty()
+
     /** Everything waiting for a shot, oldest first; the caller marks again what it could not shoot. */
     @Synchronized fun take(): List<Long> = dirty.toList().also { dirty.clear() }
 }
 
-/** How one annotated screenshot ended. Only an item that is still there and has no SAVED shot is missing when the user sends (a scrolled-out mark is SKIPPED, and missing too). */
+/** How one annotated screenshot ended. Only an item that is still there and has no SAVED shot is missing when the user sends (a scrolled-out mark, or one on another page, is SKIPPED, and missing too). */
 internal enum class ShotOutcome {
     SAVED, SKIPPED, BUSY, FAILED;
 
@@ -138,7 +135,7 @@ internal object MarkSelection {
         else -> selected + hit
     }
 
-    /** Delete and Backspace remove the selected marks when nothing else (a text input) owns the key. */
-    fun deletesOnKey(key: Int, shift: Boolean, selected: Boolean, textFocused: Boolean): Boolean =
-        selected && !shift && !textFocused && (key == KeyEvent.VK_DELETE || key == KeyEvent.VK_BACK_SPACE)
+    /** Delete and Backspace remove the selected marks; the caller makes sure no text input owns the key. */
+    fun deletesOnKey(key: Int, shift: Boolean, selected: Boolean): Boolean =
+        selected && !shift && (key == KeyEvent.VK_DELETE || key == KeyEvent.VK_BACK_SPACE)
 }

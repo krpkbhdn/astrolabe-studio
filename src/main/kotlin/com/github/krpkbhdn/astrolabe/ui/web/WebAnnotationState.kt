@@ -66,7 +66,7 @@ class AnnotationState {
     /** Tail of the ordered work chain (comment writes and mark placements): launched from the UI thread, they must reach the store in call order. */
     internal var commentWrites: Job? = null
 
-    /** Marks the user deleted: a comment write still queued for one is skipped, never reported. Ids are never reused, so it is not cleared. */
+    /** Marks whose delete is pending or done: a comment write still queued for one is skipped, never reported. Ids are never reused; an id leaves the set only when its delete failed. */
     internal val deletedMarks: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     /** Items whose shapes changed since their last annotated screenshot; shot once when the feedback is sent. */
     internal val shots = ShotTracker()
@@ -75,8 +75,7 @@ class AnnotationState {
     internal var chipBox by mutableStateOf<Rect?>(null)
     internal var boxJob: Job? = null
 
-    /** Answers to captureBoxes, intersectingMarks, hitMark and markBoxes still awaited, by request id. */
-    internal val boxWaiters = ConcurrentHashMap<String, CompletableDeferred<InspectorMessage.CaptureBoxes>>()
+    /** Answers to captureBoxes, intersectingMarks, hitMark, markBoxes and selectionBox still awaited, by request id. */
     internal val markWaiters = ConcurrentHashMap<String, CompletableDeferred<InspectorMessage>>()
 
     val selectionCount: Int get() = selection.count
@@ -87,7 +86,7 @@ class AnnotationState {
     internal val existingHint: Boolean get() = (chip as? ChipState.Hint)?.fresh == false
 
     /** Anything Esc could still end here, so the key is the app's and not the page's. */
-    val active: Boolean get() = tool != WebTool.POINTER || gesture != null || !selection.isEmpty || marks.isNotEmpty() || !drawing.isEmpty
+    val active: Boolean get() = tool != WebTool.POINTER || gesture != null || !selection.isEmpty || marks.isNotEmpty()
 
     /** Enter, Q and the palette chip may open the comment input of the selection. */
     val commentReady: Boolean get() = tool == WebTool.SELECT && !selection.isEmpty && chip != ChipState.Input(null)
@@ -118,9 +117,7 @@ class AnnotationState {
     /** The browser is closing: stops the box poll and cancels every page query still awaited. */
     internal fun dispose() {
         reset()
-        boxWaiters.values.forEach { it.cancel() }
         markWaiters.values.forEach { it.cancel() }
-        boxWaiters.clear()
         markWaiters.clear()
     }
 }

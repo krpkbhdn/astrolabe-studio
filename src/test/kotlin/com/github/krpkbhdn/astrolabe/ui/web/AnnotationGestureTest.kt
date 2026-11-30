@@ -5,6 +5,8 @@ import org.assertj.core.api.Assertions.within
 import org.junit.jupiter.api.Test
 
 class AnnotationGestureTest {
+    private companion object { const val CAP = 512 }
+
     private fun p(x: Float, y: Float) = GesturePoint(x, y)
 
     @Test
@@ -22,8 +24,6 @@ class AnnotationGestureTest {
     fun `constrained rect is a square with the longer side toward the drag`() {
         assertThat(AnnotationGesture.rectFromDrag(p(10f, 10f), p(50f, 20f), true)).isEqualTo(GestureRect(10f, 10f, 50f, 50f))
         assertThat(AnnotationGesture.rectFromDrag(p(10f, 10f), p(-10f, 20f), true)).isEqualTo(GestureRect(-10f, 10f, 10f, 30f))
-        assertThat(AnnotationGesture.ellipseFromDrag(p(0f, 0f), p(30f, 10f), true)).isEqualTo(GestureRect(0f, 0f, 30f, 30f))
-        assertThat(AnnotationGesture.ellipseFromDrag(p(0f, 0f), p(30f, 10f), false)).isEqualTo(GestureRect(0f, 0f, 30f, 10f))
     }
 
     @Test
@@ -62,31 +62,43 @@ class AnnotationGestureTest {
 
     @Test
     fun `a long stroke grows without copying the points kept so far`() {
-        var stroke = StrokeDraft(p(0f, 0f))
-        val first = stroke.points
-        for (x in 1..20_000) stroke = stroke.add(p(x * 3f, 0f))
-        assertThat(stroke.points).hasSize(20_001)
-        assertThat(first).hasSize(1)
+        val first = StrokeDraft(p(0f, 0f))
+        var stroke = first
+        for (x in 1..2_000) {
+            val next = stroke.add(p(x * 3f, 0f))
+            assertThat(next.sharesStorage(stroke)).describedAs("the newest draft appends in place, step $x").isTrue()
+            stroke = next
+        }
+        assertThat(stroke.points).hasSize(2_001)
+        assertThat(first.points).hasSize(1)
+    }
+
+    @Test
+    fun `a branch of an older draft copies instead of sharing`() {
+        val base = StrokeDraft(p(0f, 0f)).add(p(10f, 0f))
+        base.add(p(20f, 0f))
+        assertThat(base.add(p(0f, 30f)).sharesStorage(base)).isFalse()
     }
 
     @Test
     fun `a straight line simplifies to its two endpoints`() {
         var stroke = StrokeDraft(p(0f, 0f))
         for (x in 1..100) stroke = stroke.add(p(x * 3f, x * 3f))
-        assertThat(stroke.simplified(1f)).containsExactly(p(0f, 0f), p(300f, 300f))
+        assertThat(stroke.simplified(1f, CAP)).containsExactly(p(0f, 0f), p(300f, 300f))
     }
 
     @Test
     fun `simplify keeps a corner and both endpoints`() {
         val line = listOf(p(0f, 0f), p(50f, 0f), p(100f, 0f), p(100f, 50f), p(100f, 100f))
-        assertThat(AnnotationGesture.simplify(line, 1f)).containsExactly(p(0f, 0f), p(100f, 0f), p(100f, 100f))
+        assertThat(AnnotationGesture.simplify(line, 1f, CAP)).containsExactly(p(0f, 0f), p(100f, 0f), p(100f, 100f))
     }
 
     @Test
-    fun `simplify never returns more than 512 points`() {
+    fun `simplify never returns more than the given cap`() {
         val zigzag = (0..3000).map { p(it * 3f, if (it % 2 == 0) 0f else 20f) }
-        val result = AnnotationGesture.simplify(zigzag, 0f)
-        assertThat(result.size).isLessThanOrEqualTo(AnnotationGesture.MAX_STROKE_POINTS)
+        val result = AnnotationGesture.simplify(zigzag, 0f, CAP)
+        assertThat(result.size).isLessThanOrEqualTo(CAP)
+        assertThat(AnnotationGesture.simplify(zigzag, 0f, 7).size).describedAs("the cap is a parameter, not a constant").isLessThanOrEqualTo(7)
         assertThat(result.first()).isEqualTo(zigzag.first())
         assertThat(result.last()).isEqualTo(zigzag.last())
     }

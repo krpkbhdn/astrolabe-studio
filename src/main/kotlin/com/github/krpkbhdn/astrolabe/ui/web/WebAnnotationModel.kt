@@ -7,7 +7,6 @@ import com.github.krpkbhdn.astrolabe.web.WebShotAnnotator
 import kotlin.math.max
 import kotlin.math.min
 
-private const val MAX_REL = 20.0
 private const val PEN_EPSILON_PX = 1.5f
 private const val MIN_REGION_CSS = 1.0
 
@@ -42,18 +41,20 @@ internal data class GestureDraft(
         end = to, stroke = stroke?.add(to), constrain = constrain, dragged = dragged || !AnnotationGesture.isClick(start, to),
     )
 
-    /** The points of the finished shape (clamped to [bounds]): the simplified stroke, two corners, or tail and head. */
-    fun points(bounds: GestureRect): List<GesturePoint> = when (tool) {
-        WebTool.PEN -> stroke?.simplified(PEN_EPSILON_PX).orEmpty()
+    /** The points of the finished shape (clamped to [bounds]): the stroke simplified to at most [maxPoints], two corners, or tail and head. */
+    fun points(bounds: GestureRect, maxPoints: Int): List<GesturePoint> =
+        if (tool == WebTool.PEN) stroke?.simplified(PEN_EPSILON_PX, maxPoints).orEmpty() else shapePoints(bounds)
+
+    /** What is painted while dragging: the raw stroke, since simplifying it on every frame is O(n log n) and only the finished mark needs it. */
+    fun preview(bounds: GestureRect): List<GesturePoint> = if (tool == WebTool.PEN) stroke?.points.orEmpty() else shapePoints(bounds)
+
+    private fun shapePoints(bounds: GestureRect): List<GesturePoint> = when (tool) {
         WebTool.RECT, WebTool.ELLIPSE -> AnnotationGesture.rectFromDrag(start, end, constrain).let { AnnotationGesture.clamp(it, bounds) }
             .let { listOf(GesturePoint(it.left, it.top), GesturePoint(it.right, it.bottom)) }
         WebTool.ARROW -> AnnotationGesture.arrowFromDrag(start, end, constrain)
             .let { listOf(AnnotationGesture.clamp(it.tail, bounds), AnnotationGesture.clamp(it.head, bounds)) }
-        else -> listOf(end)
+        WebTool.PEN, WebTool.POINTER, WebTool.SELECT, WebTool.RING -> emptyList()
     }
-
-    /** What is painted while dragging: the raw stroke, since simplifying it on every frame is O(n log n) and only the finished mark needs it. */
-    fun preview(bounds: GestureRect): List<GesturePoint> = if (tool == WebTool.PEN) stroke?.points.orEmpty() else points(bounds)
 
     /** The marquee of a Select drag, in viewport CSS px. */
     fun marquee(): Rect = AnnotationGesture.rectFromDrag(start, end, false).let { Rect(it.left.toDouble(), it.top.toDouble(), it.width.toDouble(), it.height.toDouble()) }
@@ -62,7 +63,7 @@ internal data class GestureDraft(
 internal fun selectMode(ctrl: Boolean) = if (ctrl) "toggle" else "replace"
 
 /** A mark waiting for the page to name the element it belongs to. */
-internal data class AnchorRequest(val type: WebShape.Type, val points: List<GesturePoint>, val width: Double, val at: Long = 0L)
+internal data class AnchorRequest(val type: WebShape.Type, val points: List<GesturePoint>, val width: Double)
 
 /** The marks of a drawing that is not saved yet: those the page has anchored, and the requests still waiting for its answer. */
 internal data class PendingDrawing(val requests: Map<String, AnchorRequest> = emptyMap(), val placing: Set<String> = emptySet()) {
@@ -83,7 +84,7 @@ internal data class PendingDrawing(val requests: Map<String, AnchorRequest> = em
 
 /** What the page last reported as selected; the elements are capped by the page, [count] is the real number. */
 internal data class SelectionInfo(
-    val elements: List<ElementTarget> = emptyList(), val count: Int = 0, val capped: Boolean = false, val bbox: Rect? = null,
+    val elements: List<ElementTarget> = emptyList(), val count: Int = 0, val bbox: Rect? = null,
     val container: ElementTarget? = null,
 ) {
     /** The item's anchor: the page's container, else the first element. */
@@ -94,17 +95,17 @@ internal data class SelectionInfo(
     companion object {
         val NONE = SelectionInfo()
 
-        fun of(message: InspectorMessage.Selection) = SelectionInfo(message.elements, message.count, message.capped, message.bbox, message.container)
+        fun of(message: InspectorMessage.Selection) = SelectionInfo(message.elements, message.count, message.bbox, message.container)
     }
 }
 
-/** The shape as stored, or null for an unknown type; the page's relative points pass through (empty for a root-anchored or ring mark, which the service accepts), only clamped. */
+/** The shape as stored, or null for an unknown type; the page's relative points pass through (empty for a root-anchored or ring mark, which the service accepts), the parser already bounded them. */
 internal fun ShapeTarget.toShape(): WebShape? {
     val shapeType = runCatching { WebShape.Type.valueOf(type.uppercase()) }.getOrNull() ?: return null
     return WebShape(
         shapeType, anchor.toAnchor(),
-        rel.map { WebShape.Point(it.x.coerceIn(-MAX_REL, MAX_REL), it.y.coerceIn(-MAX_REL, MAX_REL)) },
-        doc.map { WebShape.Point(it.x, it.y) }, width, covers.map { it.toAnchor() },   // the parser already caps the covers
+        rel.map { WebShape.Point(it.x, it.y) },
+        doc.map { WebShape.Point(it.x, it.y) }, width, covers.map { it.toAnchor() },
     )
 }
 
@@ -117,18 +118,18 @@ internal fun itemKindLabel(item: WebItem): String = when (item.kind()) {
 
 /** Geometry of the annotated screenshot of a saved drawing or selection; all inputs are the page's current viewport CSS px. */
 internal object AnnotatedCapture {
-    const val MARGIN_CSS = 48.0
+    private const val MARGIN_CSS = 48.0
 
     /** The box of every selected element. */
     fun boxes(reply: InspectorMessage.CaptureBoxes): List<CssRect> = reply.targets.map { CssRect(it.rect.x, it.rect.y, it.rect.w, it.rect.h) }
 
-    /** The union of [boxes] plus [margin], clamped to the viewport; null when nothing visible remains. */
-    fun region(boxes: List<CssRect>, viewWidth: Int, viewHeight: Int, margin: Double = MARGIN_CSS): CssRect? {
+    /** The union of [boxes] plus the margin, clamped to the viewport; null when nothing visible remains. */
+    fun region(boxes: List<CssRect>, viewWidth: Int, viewHeight: Int): CssRect? {
         if (boxes.isEmpty()) return null
-        val left = max(0.0, boxes.minOf { it.x } - margin)
-        val top = max(0.0, boxes.minOf { it.y } - margin)
-        val right = min(viewWidth.toDouble(), boxes.maxOf { it.x + it.width } + margin)
-        val bottom = min(viewHeight.toDouble(), boxes.maxOf { it.y + it.height } + margin)
+        val left = max(0.0, boxes.minOf { it.x } - MARGIN_CSS)
+        val top = max(0.0, boxes.minOf { it.y } - MARGIN_CSS)
+        val right = min(viewWidth.toDouble(), boxes.maxOf { it.x + it.width } + MARGIN_CSS)
+        val bottom = min(viewHeight.toDouble(), boxes.maxOf { it.y + it.height } + MARGIN_CSS)
         return if (right - left < MIN_REGION_CSS || bottom - top < MIN_REGION_CSS) null else CssRect(left, top, right - left, bottom - top)
     }
 
@@ -139,6 +140,10 @@ internal object AnnotatedCapture {
             if (s.doc().isEmpty()) ring else WebShotAnnotator.Drawn(s.type(), s.doc().map { WebShape.Point(it.x() - scrollX, it.y() - scrollY) }, s.width(), 0)
         }.distinct()
     }
+
+    /** [reply] with every box moved by ([dx], [dy]): the boxes were measured at another scroll than the one the screenshot is taken at. */
+    fun shifted(reply: InspectorMessage.CaptureBoxes, dx: Double, dy: Double): InspectorMessage.CaptureBoxes =
+        reply.copy(targets = reply.targets.map { it.copy(rect = Rect(it.rect.x + dx, it.rect.y + dy, it.rect.w, it.rect.h)) })
 
     /** A numbered outline per selected element. */
     fun drawn(reply: InspectorMessage.CaptureBoxes): List<WebShotAnnotator.Drawn> =

@@ -57,12 +57,11 @@ class WebAnnotationLogicTest {
 
     @Test
     fun theChipShowsTheHintThenExpandsOnTypingAndLivesWhileItsMarkIsSelected() {
-        val hint = ChipLifecycle.marked(4)
+        val hint = ChipState.Hint(4)
         assertThat(ChipLifecycle.selectionCleared(hint)).describedAs("no timer: only the selection ending ends the hint").isEqualTo(ChipState.Hidden)
         assertThat(ChipLifecycle.typed(hint)).isEqualTo(ChipState.Input(4))
         assertThat(ChipLifecycle.selectionCleared(ChipState.Input(4))).describedAs("a text being typed stays").isEqualTo(ChipState.Input(4))
         assertThat(ChipLifecycle.typed(ChipState.Hidden)).isEqualTo(ChipState.Hidden)
-        assertThat(ChipLifecycle.ended()).isEqualTo(ChipState.Hidden)
     }
 
     @Test
@@ -73,6 +72,16 @@ class WebAnnotationLogicTest {
         t.mark(1)
         assertThat(t.take()).containsExactly(1L, 2L)
         assertThat(t.take()).isEmpty()
+    }
+
+    @Test
+    fun theTrackerReportsWhetherAnythingIsWaiting() {
+        val t = ShotTracker()
+        assertThat(t.isEmpty()).isTrue()
+        t.mark(1)
+        assertThat(t.isEmpty()).isFalse()
+        t.take()
+        assertThat(t.isEmpty()).isTrue()
     }
 
     @Test
@@ -97,7 +106,7 @@ class WebAnnotationLogicTest {
         assertThat(CommentCommit.pending(ChipState.Input(4), "new", "old")).isEqualTo(PendingComment(4, "new"))
         assertThat(CommentCommit.pending(ChipState.Input(4), "same", "same")).isNull()
         assertThat(CommentCommit.pending(ChipState.Input(null), "text", "")).isNull()
-        assertThat(CommentCommit.pending(ChipLifecycle.marked(4), "text", "")).isNull()
+        assertThat(CommentCommit.pending(ChipState.Hint(4), "text", "")).isNull()
         assertThat(CommentCommit.pending(ChipState.Hidden, "text", "")).isNull()
     }
 
@@ -123,12 +132,11 @@ class WebAnnotationLogicTest {
 
     @Test
     fun deleteNeedsSelectedMarksAndNoTextInput() {
-        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_DELETE, false, true, false)).isTrue()
-        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_BACK_SPACE, false, true, false)).isTrue()
-        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_DELETE, false, false, false)).isFalse()
-        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_DELETE, false, true, true)).isFalse()
-        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_DELETE, true, true, false)).isFalse()
-        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_A, false, true, false)).isFalse()
+        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_DELETE, false, true)).isTrue()
+        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_BACK_SPACE, false, true)).isTrue()
+        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_DELETE, false, false)).isFalse()
+        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_DELETE, true, true)).isFalse()
+        assertThat(MarkSelection.deletesOnKey(KeyEvent.VK_A, false, true)).isFalse()
     }
 
     @Test
@@ -153,10 +161,10 @@ class WebAnnotationLogicTest {
     }
 
     @Test
-    fun deleteTableOverSelectionTextFocusAndKey() {
+    fun deleteTableOverSelectionAndKey() {
         listOf(KeyEvent.VK_DELETE, KeyEvent.VK_BACK_SPACE).forEach { key ->
-            for (selected in listOf(true, false)) for (text in listOf(true, false)) {
-                assertThat(MarkSelection.deletesOnKey(key, false, selected, text)).describedAs("key=$key selected=$selected text=$text").isEqualTo(selected && !text)
+            for (selected in listOf(true, false)) {
+                assertThat(MarkSelection.deletesOnKey(key, false, selected)).describedAs("key=$key selected=$selected").isEqualTo(selected)
             }
         }
         // every tool resolves Delete the same: the hotkey layer has no tool dependence, only the marks and the page-editing state
@@ -167,9 +175,9 @@ class WebAnnotationLogicTest {
 
     @Test
     fun anExistingHintNeverTurnsIntoAnInputByTyping() {
-        val existing = ChipLifecycle.marked(4, fresh = false)
+        val existing = ChipState.Hint(4, fresh = false)
         assertThat(ChipLifecycle.typed(existing)).isEqualTo(existing)
-        assertThat(ChipLifecycle.typed(ChipLifecycle.marked(4))).isEqualTo(ChipState.Input(4))
+        assertThat(ChipLifecycle.typed(ChipState.Hint(4))).isEqualTo(ChipState.Input(4))
         assertThat(CommentCommit.pending(ChipState.Card(5), "new", "old")).isEqualTo(PendingComment(5, "new"))
         assertThat(CommentCommit.pending(ChipState.Card(5), "old", "old")).isNull()
     }

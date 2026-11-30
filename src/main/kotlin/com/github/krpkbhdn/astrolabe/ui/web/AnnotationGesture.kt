@@ -23,7 +23,6 @@ data class GestureArrow(val tail: GesturePoint, val head: GesturePoint)
 object AnnotationGesture {
     const val CLICK_TRAVEL_PX = 4f
     const val MIN_POINT_SPACING_PX = 2f
-    const val MAX_STROKE_POINTS = 512
     private const val SNAP_STEP = Math.PI / 4
 
     /** True when the pointer moved less than [CLICK_TRAVEL_PX] (straight-line distance), i.e. the gesture is a click. */
@@ -36,10 +35,6 @@ object AnnotationGesture {
         val y2 = start.y + dy
         return GestureRect(min(start.x, x2), min(start.y, y2), max(start.x, x2), max(start.y, y2))
     }
-
-    /** Same box as [rectFromDrag]; the ellipse is inscribed in it, [constrainCircle] makes it a circle. */
-    fun ellipseFromDrag(start: GesturePoint, end: GesturePoint, constrainCircle: Boolean): GestureRect =
-        rectFromDrag(start, end, constrainCircle)
 
     /** Arrow from [tail] to [head]; [snap45] rounds the angle to a multiple of 45 degrees keeping the length. */
     fun arrowFromDrag(tail: GesturePoint, head: GesturePoint, snap45: Boolean): GestureArrow {
@@ -61,13 +56,13 @@ object AnnotationGesture {
         return GestureRect(a.x, a.y, b.x, b.y)
     }
 
-    /** Ramer-Douglas-Peucker; keeps both endpoints, a straight run collapses to 2 points, the result never exceeds [MAX_STROKE_POINTS]. */
-    fun simplify(points: List<GesturePoint>, epsilon: Float): List<GesturePoint> {
+    /** Ramer-Douglas-Peucker; keeps both endpoints, a straight run collapses to 2 points, the result never exceeds [maxPoints]. */
+    fun simplify(points: List<GesturePoint>, epsilon: Float, maxPoints: Int): List<GesturePoint> {
         if (points.size < 3) return points
         var eps = epsilon.coerceAtLeast(0f)
         var result = rdp(points, eps)
         // Widen the tolerance until the cap holds; each pass only drops points, so it terminates.
-        while (result.size > MAX_STROKE_POINTS) {
+        while (result.size > maxPoints.coerceAtLeast(2)) {   // two endpoints are the floor
             eps = if (eps == 0f) 0.5f else eps * 1.5f
             result = rdp(points, eps)
         }
@@ -143,5 +138,8 @@ class StrokeDraft private constructor(private val backing: ArrayList<GesturePoin
         return StrokeDraft(list, size + 1)
     }
 
-    fun simplified(epsilon: Float): List<GesturePoint> = AnnotationGesture.simplify(points, epsilon)
+    fun simplified(epsilon: Float, maxPoints: Int): List<GesturePoint> = AnnotationGesture.simplify(points, epsilon, maxPoints)
+
+    /** Whether both drafts append to the same list (the O(1) path); a branch copies. */
+    internal fun sharesStorage(other: StrokeDraft) = backing === other.backing
 }
