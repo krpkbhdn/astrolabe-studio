@@ -100,7 +100,7 @@ class InspectorCoreRealTest {
         var message: InspectorMessage? = null
         while (message == null && System.currentTimeMillis() < end) {
             val event = events.poll(100, TimeUnit.MILLISECONDS)
-            if (event is PageEvent.Inspector && event.json.contains("\"inspect\"")) message = InspectorMessage.parse(event.json)
+            if (event is PageEvent.Inspector && event.json.contains("\"inspect\"")) message = InspectorMessage.parse(event.json, com.github.krpkbhdn.astrolabe.web.AnnotationLimits(20, 10, 200, 512, 4.0))
         }
 
         assertThat(selector).doesNotContain("\u200D").contains("aria-label")
@@ -114,7 +114,7 @@ class InspectorCoreRealTest {
         val end = System.currentTimeMillis() + timeoutMillis
         while (System.currentTimeMillis() < end) {
             val event = events.poll(100, TimeUnit.MILLISECONDS)
-            if (event is PageEvent.Inspector && event.json.contains("\"inspect\"")) return InspectorMessage.parse(event.json)
+            if (event is PageEvent.Inspector && event.json.contains("\"inspect\"")) return InspectorMessage.parse(event.json, com.github.krpkbhdn.astrolabe.web.AnnotationLimits(20, 10, 200, 512, 4.0))
         }
         return null
     }

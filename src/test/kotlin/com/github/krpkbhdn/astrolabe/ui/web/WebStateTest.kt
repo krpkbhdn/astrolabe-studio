@@ -22,7 +22,9 @@ import com.github.krpkbhdn.astrolabe.web.BrowserLimits
 import com.github.krpkbhdn.astrolabe.web.ElementAnchor
 import com.github.krpkbhdn.astrolabe.web.WebFeedback
 import com.github.krpkbhdn.astrolabe.web.DeviceCategory
+import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import com.github.krpkbhdn.astrolabe.web.WebItem
+import com.github.krpkbhdn.astrolabe.web.WebShotSettings
 import com.github.krpkbhdn.astrolabe.web.WebViewport
 import com.github.krpkbhdn.astrolabe.web.WebItemStatus
 import com.github.krpkbhdn.astrolabe.web.WebPage
@@ -35,7 +37,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -69,13 +75,20 @@ class WebStateTest {
     init {
         `when`(service.subscribe(any())).thenReturn(Runnable { })
         `when`(reviews.subscribe(any())).thenReturn(Runnable { })
+        `when`(service.annotationLimits()).thenReturn(AnnotationLimits(20, 10, 200, 512, 4.0))
+        `when`(service.shotSettings()).thenReturn(WebShotSettings(768, 1568, 50, java.time.Duration.ofMillis(500)))
         `when`(service.browserLimits()).thenReturn(BrowserLimits(3, Duration.ofMinutes(10)))
     }
 
     @AfterEach
     fun stop() {
+        // The scope still edits the same Compose text state that close() resets: let it finish first so teardown never edits it concurrently (the bound only guards a hang).
+        runBlocking { withTimeoutOrNull(TEARDOWN_HANG_GUARD) { scope.coroutineContext.job.cancelAndJoin() } }
         state.close()
-        scope.cancel()
+    }
+
+    private companion object {
+        val TEARDOWN_HANG_GUARD = 10.seconds
     }
 
     private fun anchor() = ElementAnchor("button.save", "/html/body/button", "button", null, ElementAnchor.Rect(1.0, 2.0, 3.0, 4.0), "", "Save", "<button>", mapOf("color" to "red"))
@@ -294,7 +307,7 @@ class WebStateTest {
     fun `a second send while one is running queues the prompt once`() {
         liveSessions = LiveSessions(sessions = listOf(snapshot("s1")))
         val release = java.util.concurrent.CountDownLatch(1)
-        `when`(service.prepareFeedback(5)).thenAnswer { release.await(); WebFeedback(Path.of("web.md"), "Read web.md") }
+        `when`(service.prepareFeedback(5, true)).thenAnswer { release.await(); WebFeedback(Path.of("web.md"), "Read web.md") }
         val revision = revision(5, ReviewStatus.PENDING, "s1")
 
         state.send(revision)
@@ -304,7 +317,7 @@ class WebStateTest {
 
         await { enqueued.isNotEmpty() && !state.isSending(5) }
         assertThat(enqueued).hasSize(1)
-        verify(service, times(1)).prepareFeedback(5)
+        verify(service, times(1)).prepareFeedback(5, true)
     }
 
     @Test
@@ -456,7 +469,7 @@ class WebStateTest {
     @Test
     fun `sending to the bound live session binds, marks and enqueues the prompt`() {
         liveSessions = LiveSessions(sessions = listOf(snapshot("s1")))
-        `when`(service.prepareFeedback(5)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
+        `when`(service.prepareFeedback(5, true)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
 
         state.send(revision(5, ReviewStatus.PENDING, "s1"))
 
@@ -468,13 +481,13 @@ class WebStateTest {
     @Test
     fun `sending without a session offers the live ones and a pick enqueues`() {
         liveSessions = LiveSessions(sessions = listOf(snapshot("s2")))
-        `when`(service.prepareFeedback(5)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
+        `when`(service.prepareFeedback(5, true)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
         val revision = revision(5, ReviewStatus.PENDING)
 
         state.send(revision)
         await { state.sendTarget(1) != null }
         assertThat(state.sendTarget(1)!!.candidates.map { it.astrolabeSessionId }).containsExactly("s2")
-        verify(service, never()).prepareFeedback(5)
+        verify(service, never()).prepareFeedback(5, true)
 
         state.sendTo(revision, "s2")
 
@@ -484,7 +497,7 @@ class WebStateTest {
 
     @Test
     fun `sending to a new session starts one and binds it`() {
-        `when`(service.prepareFeedback(5)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
+        `when`(service.prepareFeedback(5, true)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
 
         state.sendTo(revision(5, ReviewStatus.PENDING), null)
 
@@ -495,7 +508,7 @@ class WebStateTest {
 
     @Test
     fun `the chooser offers the project teams and a new session starts with the chosen team`() {
-        `when`(service.prepareFeedback(5)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
+        `when`(service.prepareFeedback(5, true)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
         val team = Team(1, "Dev team", emptyList())
         val teams = CopyOnWriteArrayList<Team?>()
         val withTeams = WebState(service, { host }, { _, _ -> }, { _, chosen, _, _, onStarted -> teams += chosen; onStarted("new-session") }, { liveSessions }, scope, { errors += it }, reviews, { _, _ -> }, { }, teamOptions = { TeamOptions(listOf(team), team) })
@@ -519,7 +532,7 @@ class WebStateTest {
         state.send(revision(5, ReviewStatus.PENDING, "gone"))
 
         await { state.sendTarget(1) != null }
-        verify(service, never()).prepareFeedback(5)
+        verify(service, never()).prepareFeedback(5, true)
         assertThat(enqueued).isEmpty()
     }
 
@@ -720,7 +733,7 @@ class WebStateTest {
         state.perform(view, WebAction.StickyPick)
         assertThat(view.stickyPick).isTrue()
         assertThat(view.toggles.pick).isTrue()
-        state.perform(view, WebAction.StopPick)
+        state.perform(view, WebAction.EscapeAnnotation)
         assertThat(view.stickyPick).isFalse()
         assertThat(view.toggles.pick).isFalse()
     }
@@ -765,7 +778,7 @@ class WebStateTest {
         state.requestInspect(view, "button.save", REASON_FEEDBACK)
         view.contextMenu = ContextMenuState(0.0, 0.0, Offset.Zero, emptyList(), quick = true)
 
-        state.perform(view, WebAction.CloseMenu)
+        state.perform(view, WebAction.EscapeAnnotation)
         emit(pickJson().replace("\"type\":\"pick\"", "\"type\":\"inspect\",\"reason\":\"feedback\""))
         emit("""{"type":"editing","on":true}""")
         await { view.pageEditing }
@@ -780,7 +793,7 @@ class WebStateTest {
         view.beginDraft(ElementTarget("div.card", "", "div", "", emptyList(), "", "", null, null, emptyMap(), null, null, null, null))
         view.contextMenu = ContextMenuState(0.0, 0.0, Offset.Zero, emptyList(), feedback = true)
 
-        state.perform(view, WebAction.CloseMenu)
+        state.perform(view, WebAction.EscapeAnnotation)
 
         assertThat(view.contextMenu).isNull()
         assertThat(view.picked).isNull()
@@ -995,5 +1008,40 @@ class WebStateTest {
 
         assertThat(view.regionSelecting).isFalse()
         assertThat(host.screenshotCalls).isEmpty()
+    }
+
+    /** A state on a test dispatcher (also for the service call), so a delete finishes at [kotlinx.coroutines.test.TestScope.runCurrent], not by timing. */
+    private fun deterministic(testScope: kotlinx.coroutines.test.TestScope): WebState {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScope.testScheduler)
+        return WebState(service, { host }, { _, _ -> }, { _, _, _, _, _ -> }, { liveSessions }, CoroutineScope(dispatcher), { errors += it }, reviews, { _, _ -> }, { confirms += it }, { availability }, ioContext = dispatcher)
+    }
+
+    @Test
+    fun `deleting an item clears the selection`() = kotlinx.coroutines.test.runTest {
+        val local = deterministic(this)
+        val view = local.view(1)
+        view.selectedItemId = 7
+
+        local.delete(view, item(7))
+        testScheduler.runCurrent()
+
+        assertThat(view.selectedItemId).isNull()
+        verify(service).deleteItem(1L, 7L)
+        local.close()
+    }
+
+    @Test
+    fun `a failed delete keeps the selection and tells the user`() = kotlinx.coroutines.test.runTest {
+        val local = deterministic(this)
+        val view = local.view(1)
+        view.selectedItemId = 7
+        org.mockito.Mockito.doThrow(IllegalStateException("gone")).`when`(service).deleteItem(1L, 7L)
+
+        local.delete(view, item(7))
+        testScheduler.runCurrent()
+
+        assertThat(errors).isNotEmpty()
+        assertThat(view.selectedItemId).isEqualTo(7)
+        local.close()
     }
 }

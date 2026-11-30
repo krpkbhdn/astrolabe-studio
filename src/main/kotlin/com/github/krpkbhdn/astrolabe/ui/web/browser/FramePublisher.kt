@@ -19,6 +19,7 @@ class FramePublisher(
     private var lastPublished = Long.MIN_VALUE / 2
     private var flushScheduled = false
     @Volatile var hidden = false
+
     private var statsStart = now()
     private var paints = 0
     private var published = 0

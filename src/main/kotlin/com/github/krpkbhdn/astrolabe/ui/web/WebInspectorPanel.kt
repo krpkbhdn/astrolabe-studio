@@ -39,6 +39,7 @@ import com.github.krpkbhdn.astrolabe.ui.icons.Icons
 import com.github.krpkbhdn.astrolabe.ui.theme.Spacing
 import com.github.krpkbhdn.astrolabe.ui.theme.Type
 import com.github.krpkbhdn.astrolabe.ui.theme.colors
+import com.github.krpkbhdn.astrolabe.web.WebItemKind
 import com.github.krpkbhdn.astrolabe.ui.voice.VoiceTextArea
 
 private val propertyWidth = 112.dp
@@ -61,7 +62,7 @@ fun WebInspectorPanel(view: WebView, state: WebState) {
         return
     }
     Column(Modifier.fillMaxSize()) {
-        TargetDetails(target, view, Modifier.weight(1f), picked != null) { property, value -> state.editStyle(view, property, value) }
+        TargetDetails(target, view, Modifier.weight(1f), picked != null && view.editingItem?.kind().let { it == null || it == WebItemKind.ELEMENT }) { property, value -> state.editStyle(view, property, value) }
         if (picked != null) {
             HorizontalRule()
             DraftForm(view, onSave = { state.saveDraft(view) }, onCancel = { state.cancelDraft(view) })

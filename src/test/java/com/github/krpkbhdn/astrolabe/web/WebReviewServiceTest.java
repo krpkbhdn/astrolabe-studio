@@ -151,6 +151,35 @@ class WebReviewServiceTest {
     }
 
     @Test
+    void approveDeletesTheScreenshotFolderAndClearsTheFiles() {
+        var item = add("a");
+        service.saveScreenshot(item.id(), PNG);
+        var revision = service.currentRevision(projectId);
+        service.prepareFeedback(revision.id());
+        assertThat(temp.resolve("web-review/" + projectId + "/" + revision.id())).exists();
+
+        service.approve(revision.id());
+
+        assertThat(temp.resolve("web-review/" + projectId + "/" + revision.id())).doesNotExist();
+        assertThat(service.allItems(revision.id())).extracting(WebItem::screenshotFile).containsExactly((String) null);
+    }
+
+    @Test
+    void prepareFeedbackWithoutShotsOmitsThem() throws Exception {
+        var item = add("fix it");
+        service.saveScreenshot(item.id(), PNG);
+
+        var feedback = service.prepareFeedback(service.currentRevision(projectId).id(), false);
+
+        assertThat(Files.readString(feedback.markdown())).contains("comment: `fix it`").doesNotContain("shot:", "Screenshots:");
+    }
+
+    @Test
+    void shotSettingsComeFromTheProperties() {
+        assertThat(service.shotSettings()).isEqualTo(new WebShotSettings(768, 1568, 50, Duration.ofMillis(500)));
+    }
+
+    @Test
     void reopeningAnOlderItemMovesItToTheCurrentRevisionWithStableNumber() {
         var item = add("a");
         var first = service.currentRevision(projectId);
@@ -180,7 +209,7 @@ class WebReviewServiceTest {
         service.setStatus(item.id(), WebItemStatus.DISMISSED);
         assertThat(service.items(projectId, KEY)).isEmpty();
 
-        service.deleteItem(item.id());
+        service.deleteItem(projectId, item.id());
         assertThat(service.allItems(item.revisionId())).isEmpty();
         assertThat(file).doesNotExist();
     }
@@ -215,7 +244,7 @@ class WebReviewServiceTest {
     @Test
     void saveScreenshotAfterDeleteLeavesNoFile() {
         var item = add("a");
-        service.deleteItem(item.id());
+        service.deleteItem(projectId, item.id());
 
         assertThatThrownBy(() -> service.saveScreenshot(item.id(), PNG)).isInstanceOf(IllegalArgumentException.class);
         assertThat(temp.resolve("web-review/" + projectId + "/" + item.revisionId() + "/item-1.png")).doesNotExist();
@@ -247,6 +276,15 @@ class WebReviewServiceTest {
     }
 
     @Test
+    void blankCommentIsAcceptedForDrawingAndSelection() {
+        var drawing = service.addItem(projectId, URL, "", anchor(), "", List.of(), null, WebItemKind.DRAWING, List.of(shape(WebShape.Type.RING, 0)), List.of());
+        var selection = service.addItem(projectId, URL, "", anchor(), "  ", List.of(), null, WebItemKind.SELECTION, List.of(), List.of(anchor()));
+
+        assertThat(drawing.comment()).isEmpty();
+        assertThat(selection.comment()).isBlank();
+    }
+
+    @Test
     void itemAddedAfterPrepareGoesToTheNextRevisionAndNotIntoTheSentMarkdown() throws Exception {
         add("first");
         var revision = service.currentRevision(projectId);
@@ -263,7 +301,7 @@ class WebReviewServiceTest {
     void failedMarkdownWriteRollsTheStatusChangesBack() {
         var failing = org.mockito.Mockito.mock(WebFeedbackWriter.class);
         org.mockito.Mockito.when(failing.write(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenThrow(new java.io.UncheckedIOException(new java.io.IOException("disk")));
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean())).thenThrow(new java.io.UncheckedIOException(new java.io.IOException("disk")));
         var properties = new WebReviewProperties(600, List.of("display"), 1024, 3);
         var service = new WebReviewService(jdbc, new TransactionTemplate(new DataSourceTransactionManager(dataSource)), properties,
                 new WebScreenshotStore(new AppProperties(temp), properties), failing);
@@ -361,7 +399,7 @@ class WebReviewServiceTest {
 
         assertThat(service.allItems(third.revisionId())).extracting(WebItem::id).containsExactly(third.id());
         assertThat(service.items(projectId, KEY)).extracting(WebItem::id).containsExactly(third.id());
-        service.deleteItem(bad.id());
+        service.deleteItem(projectId, bad.id());
         assertThat(jdbc.sql("SELECT COUNT(*) FROM web_review_item").query(Integer.class).single()).isEqualTo(2);
     }
 
@@ -380,7 +418,6 @@ class WebReviewServiceTest {
         jdbc.sql("UPDATE web_review_revision SET settled_at = '2020-01-01 00:00:00' WHERE id = ?").param(oldRevision.id()).update();
         jdbc.sql("UPDATE web_review_revision SET settled_at = '2020-01-01 00:00:00' WHERE id = ?").param(sent.id()).update();
         var folder = temp.resolve("web-review/" + projectId + "/" + oldRevision.id());
-        assertThat(folder).exists();
 
         var removed = service.deleteApprovedBefore(java.time.Instant.parse("2021-01-01T00:00:00Z"));
 
@@ -531,6 +568,207 @@ class WebReviewServiceTest {
         assertThat(withViewport.viewport()).isEqualTo(viewport);
         assertThat(free.viewport()).isEqualTo(new WebViewport(1280, 720, null, DeviceCategory.DESKTOP));
         assertThat(without.viewport()).isNull();
+    }
+
+    private static WebShape shape(WebShape.Type type, int points) {
+        var rel = java.util.stream.IntStream.range(0, points).mapToObj(i -> new WebShape.Point(i * 0.1, 0.5)).toList();
+        return new WebShape(type, anchor(), rel, rel, 3, List.of(anchor()));
+    }
+
+    private WebItem addDrawing(List<WebShape> shapes) {
+        return service.addItem(projectId, URL, "", anchor(), "d", List.of(), null, WebItemKind.DRAWING, shapes, List.of());
+    }
+
+    @Test
+    void drawingAndSelectionRoundTripShapesAndTargets() {
+        var drawing = addDrawing(List.of(shape(WebShape.Type.ARROW, 2), shape(WebShape.Type.RING, 0)));
+        var selection = service.addItem(projectId, URL, "", anchor(), "s", List.of(), null, WebItemKind.SELECTION, List.of(), List.of(anchor(), anchor()));
+
+        var read = service.allItems(drawing.revisionId());
+
+        assertThat(read).extracting(WebItem::kind).containsExactly(WebItemKind.DRAWING, WebItemKind.SELECTION);
+        assertThat(read.get(0).shapes()).isEqualTo(drawing.shapes()).hasSize(2);
+        assertThat(read.get(0).shapes().get(0).covers()).containsExactly(anchor());
+        assertThat(read.get(1).targets()).hasSize(2);
+        assertThat(selection.shapes()).isEmpty();
+        assertThat(add("plain").kind()).isEqualTo(WebItemKind.ELEMENT);
+    }
+
+    @Test
+    void drawingStartsAPendingRevisionOnDemandAlsoAfterSentAndApproved() {
+        assertThat(service.revisions(projectId)).isEmpty();
+        var first = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        service.prepareFeedback(first.revisionId());
+        var afterSent = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        service.approve(first.revisionId());
+        service.prepareFeedback(afterSent.revisionId());
+        service.approve(afterSent.revisionId());
+        var afterApproved = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+
+        assertThat(afterSent.revisionId()).isNotEqualTo(first.revisionId());
+        assertThat(afterApproved.revisionId()).isNotIn(first.revisionId(), afterSent.revisionId());
+        assertThat(service.revisions(projectId)).hasSize(3);
+        assertThat(service.currentRevision(projectId).id()).isEqualTo(afterApproved.revisionId());
+    }
+
+    @Test
+    void updateDrawingReplacesShapesAndAnchor() {
+        var drawing = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        var other = new ElementAnchor("a.other", "/html/body/a", "a", new ElementAnchor.SourceHint("O", "O.tsx", 1),
+                new ElementAnchor.Rect(5, 6, 7, 8), "", "Other", "<a>", Map.of("display", "inline"));
+        var replaced = new WebShape(WebShape.Type.RECT, other, List.of(new WebShape.Point(0, 0), new WebShape.Point(1, 1)), List.of(), 2, List.of());
+
+        var updated = service.updateDrawing(drawing.id(), List.of(replaced, shape(WebShape.Type.RING, 0)));
+
+        assertThat(updated.shapes()).hasSize(2);
+        assertThat(updated.anchor()).isEqualTo(other);
+        assertThat(service.allItems(drawing.revisionId()).get(0).shapes()).isEqualTo(updated.shapes());
+    }
+
+    @Test
+    void updateDrawingRejectsBadShapesWrongKindAndSettledItems() {
+        var drawing = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        var element = add("plain");
+        var selection = service.addItem(projectId, URL, "", anchor(), "s", List.of(), null, WebItemKind.SELECTION, List.of(), List.of(anchor()));
+        var ring = List.of(shape(WebShape.Type.RING, 0));
+
+        assertThatThrownBy(() -> service.updateDrawing(drawing.id(), List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateDrawing(drawing.id(), List.of(shape(WebShape.Type.RECT, 3)))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateDrawing(9999, ring)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateDrawing(element.id(), ring)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.updateDrawing(selection.id(), ring)).isInstanceOf(IllegalStateException.class);
+        service.prepareFeedback(drawing.revisionId());
+        assertThatThrownBy(() -> service.updateDrawing(drawing.id(), ring)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void updateCommentSetsAndClearsTheCommentKeepingStyleChanges() {
+        var drawing = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        var element = add("old");
+
+        assertThat(service.updateComment(drawing.id(), "fix this").comment()).isEqualTo("fix this");
+        assertThat(service.updateComment(drawing.id(), "").comment()).isEmpty();
+        var kept = service.updateComment(element.id(), "new");
+        assertThat(kept.comment()).isEqualTo("new");
+        assertThat(kept.styleChanges()).hasSize(1);
+        assertThatThrownBy(() -> service.updateComment(drawing.id(), null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateComment(9999, "x")).isInstanceOf(IllegalArgumentException.class);
+        service.prepareFeedback(drawing.revisionId());
+        assertThatThrownBy(() -> service.updateComment(drawing.id(), "late")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void updateCommentCapsLengthAndRefusesBlankForElements() {
+        var element = add("old");
+        var drawing = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+
+        assertThatThrownBy(() -> service.updateComment(element.id(), " ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateComment(drawing.id(), "x".repeat(4001))).isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.updateComment(drawing.id(), " ").comment()).isEqualTo(" ");
+    }
+
+    @Test
+    void updateDrawingDropsTheStaleScreenshot() {
+        var drawing = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        service.saveScreenshot(drawing.id(), PNG);
+        assertThat(service.allItems(drawing.revisionId()).get(0).screenshotFile()).isNotNull();
+
+        service.updateDrawing(drawing.id(), List.of(shape(WebShape.Type.RING, 0), shape(WebShape.Type.RING, 0)));
+
+        assertThat(service.allItems(drawing.revisionId()).get(0).screenshotFile()).isNull();
+    }
+
+    @Test
+    void clearScreenshotDropsTheReferenceAndTheFile() {
+        var drawing = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        service.saveScreenshot(drawing.id(), PNG);
+
+        service.clearScreenshot(drawing.id());
+
+        assertThat(service.allItems(drawing.revisionId()).get(0).screenshotFile()).isNull();
+        service.clearScreenshot(9999L);
+    }
+
+    @Test
+    void findPendingRevisionNeverCreatesOne() {
+        assertThat(service.findPendingRevision(projectId)).isEmpty();
+        assertThat(service.revisions(projectId)).isEmpty();
+    }
+
+    @Test
+    void aLateScreenshotOfASettledItemIsIgnored() {
+        var item = add("c");
+        var revisionId = item.revisionId();
+        service.prepareFeedback(revisionId, true);
+        service.approve(revisionId);
+
+        service.saveScreenshot(item.id(), PNG);
+
+        assertThat(service.allItems(revisionId).get(0).screenshotFile()).isNull();
+    }
+
+    @Test
+    void mergeDrawingsReplacesTheTargetAndDeletesAbsorbedItemsAtomically() {
+        var target = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        var absorbed = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        service.saveScreenshot(target.id(), PNG);
+        var fired = new AtomicInteger();
+        service.subscribe(fired::incrementAndGet);
+
+        var merged = service.mergeDrawings(target.id(), List.of(shape(WebShape.Type.RING, 0), shape(WebShape.Type.ARROW, 2)), "", List.of(absorbed.id()));
+
+        assertThat(merged.shapes()).hasSize(2);
+        assertThat(merged.comment()).isEmpty();
+        assertThat(merged.screenshotFile()).isNull();
+        assertThat(service.allItems(target.revisionId())).extracting(WebItem::id).containsExactly(target.id());
+        assertThat(fired.get()).isEqualTo(1);
+    }
+
+    @Test
+    void mergeDrawingsChangesNothingWhenAnAbsorbedItemIsNotMergeable() {
+        var target = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        var good = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        var element = add("plain");
+
+        assertThatThrownBy(() -> service.mergeDrawings(target.id(), List.of(shape(WebShape.Type.RECT, 2)), "c", List.of(good.id(), element.id())))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.mergeDrawings(target.id(), List.of(shape(WebShape.Type.RECT, 2)), "c", List.of(good.id(), 9999L)))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(service.allItems(target.revisionId())).extracting(WebItem::id).containsExactly(target.id(), good.id(), element.id());
+        assertThat(service.allItems(target.revisionId()).get(0).shapes()).isEqualTo(target.shapes());
+        assertThat(service.allItems(target.revisionId()).get(0).comment()).isEqualTo(target.comment());
+    }
+
+    @Test
+    void mergeDrawingsRejectsTooManyShapesAndChangesNothing() {
+        var target = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        var absorbed = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+
+        assertThatThrownBy(() -> service.mergeDrawings(target.id(), java.util.Collections.nCopies(21, shape(WebShape.Type.RING, 0)), "c",
+                List.of(absorbed.id()))).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(service.allItems(target.revisionId())).extracting(WebItem::id).containsExactly(target.id(), absorbed.id());
+    }
+
+    @Test
+    void deleteItemOfProjectRequiresAnOwnedItemOfAnyStatus() {
+        var open = add("a");
+        var other = newProject("other");
+        var dismissed = add("b");
+        service.setStatus(dismissed.id(), WebItemStatus.DISMISSED);
+
+        assertThatThrownBy(() -> service.deleteItem(other, open.id())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.deleteItem(projectId, 9999)).isInstanceOf(IllegalArgumentException.class);
+        service.deleteItem(projectId, dismissed.id());
+        service.deleteItem(projectId, open.id());
+
+        assertThat(service.allItems(open.revisionId())).isEmpty();
+    }
+
+    @Test
+    void annotationLimitsComeFromTheProperties() {
+        assertThat(service.annotationLimits()).isEqualTo(new AnnotationLimits(20, 10, 200, 512, 20));
     }
 
     @Test

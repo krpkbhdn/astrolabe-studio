@@ -1,5 +1,6 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
+import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import tools.jackson.databind.json.JsonMapper
 
 data class AnnotationAnchor(
@@ -10,7 +11,28 @@ data class AnnotationAnchor(
     val rect: Rect?,
 )
 
-data class AnnotationPin(val id: String, val n: Int, val anchor: AnnotationAnchor, val status: String)
+data class PointDto(val x: Double, val y: Double)
+
+/** A drawn shape as the page knows it: [rel] relative to the [anchor] element box, [doc] in document px. */
+data class AnnotationShapeDto(
+    val type: String,
+    val rel: List<PointDto>,
+    val doc: List<PointDto>,
+    val width: Double,
+    val anchor: AnnotationAnchor?,
+    val covers: List<AnnotationAnchor>,
+)
+
+data class AnnotationPin(
+    val id: String,
+    val n: Int,
+    val anchor: AnnotationAnchor,
+    val status: String,
+    val kind: String = "element",
+    val shapes: List<AnnotationShapeDto> = emptyList(),
+    val targets: List<AnnotationAnchor> = emptyList(),
+    val comment: String = "",
+)
 
 /** Builds the JS source run in the page; every dynamic value goes through JSON encoding so it cannot break out of its literal. */
 object InspectorBridge {
@@ -37,6 +59,20 @@ object InspectorBridge {
         ),
     )
 
+    /** The service's annotation limits, so the page stops drawing where the service would refuse; sent before the first pins of every document. */
+    fun setLimits(limits: AnnotationLimits): String = call(
+        "setLimits",
+        mapOf(
+            "maxShapes" to limits.maxShapes(),
+            "maxCovers" to limits.maxCovers(),
+            "maxTargets" to limits.maxTargets(),
+            "maxPoints" to limits.maxPoints(),
+            "maxRel" to limits.maxRel(),
+        ),
+    )
+
+    private val marqueePhases = setOf("preview", "commit", "cancel")
+    private val selectModes = setOf("replace", "toggle")
     private val pointerKinds = setOf("move", "click", "leave")
 
     /** Drives hover, pins and picking from the host while real input is not forwarded to the page; [kind] is move, click or leave. */
@@ -44,6 +80,11 @@ object InspectorBridge {
         require(kind in pointerKinds) { "unknown pointer kind" }
         return call("pointer", kind, x, y)
     }
+
+    /** Shows the comment tooltip of the pin, mark or selection outline at ([x], [y]) while the page gets no real pointer input; fire and forget. */
+    fun hoverAt(x: Double, y: Double): String = call("hoverAt", x, y)
+
+    fun hoverClear(): String = call("hoverClear")
 
     /** Scrolls the innermost scrollable element at page point ([x], [y]), the window when none can move. */
     fun scrollBy(dx: Double, dy: Double, x: Double, y: Double): String = call("scrollBy", dx, dy, x, y)
@@ -61,6 +102,51 @@ object InspectorBridge {
 
     fun setAnnotations(pins: List<AnnotationPin>): String = call("setAnnotations", pins.map(::pinJson))
 
+    /** Asks the page for the element a shape belongs to; [points] are viewport css px, the answer is a `shapeAnchored` message with the same [reqId]. */
+    fun anchorShape(reqId: String, type: String, points: List<PointDto>, width: Double): String =
+        call("anchorShape", reqId, mapOf("type" to type, "points" to points.map(::pointJson), "width" to width))
+
+    /** Asks for the current viewport boxes of the draft shapes and selection; the answer is a `captureBoxes` message with the same [reqId]. */
+    fun captureBoxes(reqId: String): String = call("captureBoxes", reqId)
+
+    /** Asks which saved mark lies under ([x], [y]); the answer is a `markHit` message with the same [reqId]. */
+    fun hitMark(reqId: String, x: Double, y: Double): String = call("hitMark", reqId, x, y)
+
+    /** Asks which saved marks the shape crosses; the answer is a `marksIntersect` message with the same [reqId]. */
+    fun intersectingMarks(reqId: String, type: String, points: List<PointDto>, width: Double): String =
+        call("intersectingMarks", reqId, mapOf("type" to type, "points" to points.map(::pointJson), "width" to width))
+
+    /** Outlines the saved marks with these item ids as selected (empty clears). */
+    fun setSelectedMarks(ids: List<Long>): String = call("setSelectedMarks", ids)
+
+    /** Asks for the current viewport boxes of the saved marks; the answer is a `markBoxes` message with the same [reqId]. */
+    fun markBoxes(reqId: String, ids: List<Long>): String = call("markBoxes", reqId, ids)
+
+    /** Like [markBoxes], but the page answers (as a `markBoxes` message) only after two animation frames, when its frame holds the just-saved mark. */
+    fun markBoxesRenderedScript(reqId: String, ids: List<Long>): String = call("markBoxesRendered", reqId, ids)
+
+    /** Asks for the current viewport box of the selected elements; the answer is a `selectionBox` message with the same [reqId]. */
+    fun selectionBox(reqId: String): String = call("selectionBox", reqId)
+
+    /** [phase] is preview, commit or cancel; [mode] replace or toggle. */
+    fun marquee(phase: String, rect: Rect, mode: String): String {
+        require(phase in marqueePhases) { "unknown marquee phase" }
+        require(mode in selectModes) { "unknown select mode" }
+        return call("marquee", phase, mapOf("x" to rect.x, "y" to rect.y, "w" to rect.w, "h" to rect.h), mode)
+    }
+
+    fun selectAt(x: Double, y: Double, mode: String): String {
+        require(mode in selectModes) { "unknown select mode" }
+        return call("selectAt", x, y, mode)
+    }
+
+    fun clearSelection(): String = call("clearSelection")
+
+    /** Outlines the element under ([x], [y]) as the ring a click would draw. */
+    fun ringPreview(x: Double, y: Double): String = call("ringPreview", x, y)
+
+    fun clearRingPreview(): String = call("clearRingPreview")
+
     fun focusAnnotation(id: String): String = call("focusAnnotation", id)
 
     fun previewStyle(selector: String, props: Map<String, String>): String =
@@ -71,14 +157,31 @@ object InspectorBridge {
     private fun pinJson(pin: AnnotationPin): Map<String, Any?> = mapOf(
         "id" to pin.id,
         "n" to pin.n,
-        "anchor" to mapOf(
-            "selector" to pin.anchor.selector,
-            "xpath" to pin.anchor.xpath,
-            "text" to pin.anchor.text,
-            "tag" to pin.anchor.tag,
-            "rect" to pin.anchor.rect?.let { mapOf("x" to it.x, "y" to it.y, "w" to it.w, "h" to it.h) },
-        ),
+        "anchor" to anchorJson(pin.anchor),
         "status" to pin.status,
+        "kind" to pin.kind,
+        "shapes" to pin.shapes.map(::shapeJson),
+        "targets" to pin.targets.map(::anchorJson),
+        "comment" to pin.comment,
+    )
+
+    private fun anchorJson(anchor: AnnotationAnchor): Map<String, Any?> = mapOf(
+        "selector" to anchor.selector,
+        "xpath" to anchor.xpath,
+        "text" to anchor.text,
+        "tag" to anchor.tag,
+        "rect" to anchor.rect?.let { mapOf("x" to it.x, "y" to it.y, "w" to it.w, "h" to it.h) },
+    )
+
+    private fun pointJson(p: PointDto): Map<String, Any?> = mapOf("x" to p.x, "y" to p.y)
+
+    private fun shapeJson(shape: AnnotationShapeDto): Map<String, Any?> = mapOf(
+        "type" to shape.type,
+        "rel" to shape.rel.map(::pointJson),
+        "doc" to shape.doc.map(::pointJson),
+        "width" to shape.width,
+        "anchor" to shape.anchor?.let(::anchorJson),
+        "covers" to shape.covers.map(::anchorJson),
     )
 
     private fun call(function: String, vararg args: Any?): String =

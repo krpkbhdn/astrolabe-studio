@@ -41,6 +41,9 @@ interface WebPageHost : AutoCloseable {
     fun back()
     fun forward()
     fun reload()
+
+    /** Reloads without the cache (Ctrl+F5). */
+    fun hardReload()
     fun stop()
     fun resize(widthDip: Int, heightDip: Int, density: Float)
     fun focus(focused: Boolean)
@@ -59,7 +62,10 @@ interface WebPageHost : AutoCloseable {
     fun runScript(js: String)
 
     /** PNG of a rectangle (DIPs) cropped from the last frame, or null if no frame/rect outside. */
-    fun capture(xDip: Int, yDip: Int, widthDip: Int, heightDip: Int): ByteArray?
+    fun capture(xDip: Int, yDip: Int, widthDip: Int, heightDip: Int, fit: ShotFit? = null): ByteArray?
+
+    /** Forces a new paint, so [frame] gets a newer `version`. */
+    fun requestPaint()
 
     /** A protocol screenshot without the inspector overlay, or null on failure. Blocking: IO threads only, never the CEF thread or EDT. */
     fun screenshot(area: ShotArea, limits: ShotLimits): PageShot?

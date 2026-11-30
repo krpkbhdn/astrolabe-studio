@@ -96,6 +96,41 @@ class VoiceDictationTest {
     }
 
     @Test
+    fun `a hold begun elsewhere counts from its original key-down`() {
+        dictation.holdStarted(300)
+        loop.advance(60)
+        loop.pump()
+
+        assertThat(dictation.active).isTrue()
+        assertThat(state.text.toString()).isEmpty()
+    }
+
+    @Test
+    fun `a hold begun elsewhere and released early never starts`() {
+        dictation.holdStarted(100)
+        assertThat(dictation.onKeyEvent(spaceUp())).isFalse()
+        loop.advance(600)
+
+        assertThat(dictation.active).isFalse()
+        assertThat(listeners).isEmpty()
+    }
+
+    @Test
+    fun `a hold begun elsewhere whose space was already released before focus never starts`() {
+        dictation.holdStarted(100, spaceStillDown = false)
+        loop.advance(600)
+
+        assertThat(dictation.active).isFalse()
+        assertThat(listeners).isEmpty()
+    }
+
+    @Test
+    fun `remaining hold time never goes below zero`() {
+        assertThat(remainingHoldMillis(0)).isEqualTo(350L)
+        assertThat(remainingHoldMillis(1000)).isZero()
+    }
+
+    @Test
     fun `a hold removes the typed spaces and starts`() {
         state.edit { append("ab"); selection = TextRange(2) }
         assertThat(dictation.onKeyEvent(spaceDown())).isFalse()

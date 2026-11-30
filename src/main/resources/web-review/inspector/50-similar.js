@@ -14,6 +14,8 @@ function matchClasses(el) {
 }
 function signature(el) { return el.localName + '.' + matchClasses(el).join('.'); }
 
+C.similarSignature = signature;
+
 var memo = { el: null, list: null, capped: false };
 function invalidateSimilar() { memo.el = null; memo.list = null; }
 // shortcut: the memo drops on option changes, mutations and resize; a class change inside an open shadow root shows after the next of them.

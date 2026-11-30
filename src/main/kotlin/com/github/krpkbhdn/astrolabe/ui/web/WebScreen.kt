@@ -4,13 +4,21 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -22,6 +30,8 @@ import com.github.krpkbhdn.astrolabe.ui.components.HorizontalRule
 import com.github.krpkbhdn.astrolabe.ui.components.VerticalRule
 import com.github.krpkbhdn.astrolabe.ui.icons.Icons
 import com.github.krpkbhdn.astrolabe.ui.review.SessionTargetDialog
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private val sidePanelWidth = 340.dp
 
@@ -92,9 +102,26 @@ fun WebScreen(projectId: Long, state: WebState, modifier: Modifier = Modifier) {
                     onPan = panBy,
                     onContextMenu = { page, canvas -> state.openContextMenu(view, page, canvas) },
                     canGrabFocus = view::canGrabCanvasFocus,
-                    focusSignal = view.contextMenu == null && view.itemPopover == null && !view.regionSelecting,
+                    focusSignal = view.contextMenu == null && view.itemPopover == null && !view.regionSelecting && !view.annotations.commentOpen,
+                    tool = { view.annotations.tool },
+                    onGesture = { state.onGesture(view, it) },
                 )
                 WebPageOverlay(view, state, viewport)
+                // only the readiness is observed, so a title or loading emission does not recompose the canvas layers
+                val pageReady by remember(view.host) { view.host.page.map { WebToolPaletteModel.pageReady(it.url) }.distinctUntilChanged() }.collectAsState(false)
+                var paletteBounds by remember { mutableStateOf<Rect?>(null) }
+                // The palette claims the pointer over its whole area, so a click on its padding never reaches the page canvas below.
+                WebToolPalette(
+                    view.annotations.tool, { state.perform(view, WebAction.SelectTool(it)) }, !view.interaction, { state.perform(view, WebAction.ToggleLock) },
+                    screenshotEntries(state.canShoot(view)) { state.perform(view, it) }, view.shooting || view.regionSelecting,
+                    view.annotations.selectionCount, { state.perform(view, WebAction.CommentSelection) },
+                    state.attachShots, { state.chooseAttachShots(!state.attachShots) },
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).absorbPointer()
+                        .onPlaced { paletteBounds = Rect(it.positionInParent(), androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())) },
+                    // tools need a loaded page, not a revision: the first mark creates the pending one
+                    enabled = pageReady,
+                )
+                WebAnnotationChip(view, state, viewport, paletteBounds)
                 if (view.regionSelecting) {
                     WebRegionSelect(viewport, onSelected = { state.regionSelected(view, it) }, onCancel = { state.perform(view, WebAction.CancelRegion) })
                 }

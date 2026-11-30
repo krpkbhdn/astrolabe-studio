@@ -6,6 +6,8 @@ import com.github.krpkbhdn.astrolabe.workspace.ChangeListeners;
 import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -31,6 +33,7 @@ public class WebReviewService {
     private final WebReviewRepository repository;
     private final TransactionTemplate transaction;
     private final WebReviewProperties properties;
+    private final AnnotationValidator validator;
     private final WebScreenshotStore screenshots;
     private final WebFeedbackWriter feedbackWriter;
     private final ChangeListeners listeners = new ChangeListeners("Web review");
@@ -41,12 +44,22 @@ public class WebReviewService {
         this.repository = new WebReviewRepository(jdbc);
         this.transaction = transaction;
         this.properties = properties;
+        this.validator = new AnnotationValidator(properties);
         this.screenshots = screenshots;
         this.feedbackWriter = feedbackWriter;
     }
 
     public BrowserLimits browserLimits() {
         return new BrowserLimits(properties.maxLiveBrowsers(), properties.idleBrowserTtl());
+    }
+
+    /** The annotation limits the page editor must respect; read from the service so the UI never mirrors the constants. */
+    public AnnotationLimits annotationLimits() {
+        return validator.limits();
+    }
+
+    public WebShotSettings shotSettings() {
+        return new WebShotSettings(properties.shotShortSide(), properties.shotLongSide(), properties.shotWarnCount(), properties.shotFrameWait());
     }
 
     public Duration screenshotTimeout() {
@@ -62,6 +75,11 @@ public class WebReviewService {
         var revision = transaction.execute(status -> repository.pendingOrNewRevision(projectId));
         listeners.fire();
         return revision;
+    }
+
+    /** The project's PENDING revision if there is one; unlike {@link #currentRevision} it never creates it. */
+    public Optional<WebRevision> findPendingRevision(long projectId) {
+        return repository.pendingRevision(projectId);
     }
 
     public List<WebRevision> revisions(long projectId) {
@@ -111,7 +129,17 @@ public class WebReviewService {
      */
     public WebItem addItem(long projectId, String url, String title, ElementAnchor anchor, String comment, List<StyleChange> changes,
             WebViewport viewport) {
+        return addItem(projectId, url, title, anchor, comment, changes, viewport, WebItemKind.ELEMENT, List.of(), List.of());
+    }
+
+    /**
+     * @param anchor the element for ELEMENT, the first shape's anchor for DRAWING, the common ancestor of the targets for SELECTION
+     * @throws IllegalArgumentException also for a kind without its shapes or targets, or shapes with bad points or counts
+     */
+    public WebItem addItem(long projectId, String url, String title, ElementAnchor anchor, String comment, List<StyleChange> changes,
+            WebViewport viewport, WebItemKind kind, List<WebShape> shapes, List<ElementAnchor> targets) {
         requireContent(anchor, comment, changes);
+        validator.requireAnnotation(kind, shapes, targets);
         var pageKey = PageKey.of(url);
         WebItem item;
         itemLock.lock();
@@ -120,7 +148,7 @@ public class WebReviewService {
                 var revision = repository.pendingOrNewRevision(projectId);
                 requireRoom(revision.id());
                 var page = repository.upsertPage(projectId, pageKey, url.strip(), title == null ? "" : title);
-                return repository.insertItem(projectId, revision.id(), page.id(), anchor, comment, changes, viewport);
+                return repository.insertItem(projectId, revision.id(), page.id(), anchor, comment, changes, viewport, kind, shapes, targets);
             });
         } finally {
             itemLock.unlock();
@@ -140,6 +168,106 @@ public class WebReviewService {
             repository.updateContent(itemId, comment, changes);
         });
         listeners.fire();
+    }
+
+    /**
+     * Replaces the shapes of an OPEN DRAWING item of a PENDING revision (a merged or redrawn mark); the anchor becomes the first shape's.
+     * @throws IllegalArgumentException for an unknown item or shapes that fail the creation checks
+     * @throws IllegalStateException when the item is not an OPEN DRAWING of a PENDING revision
+     */
+    public WebItem updateDrawing(long itemId, List<WebShape> shapes) {
+        validator.requireAnnotation(WebItemKind.DRAWING, shapes, List.of());
+        itemLock.lock();
+        try {
+            var result = transaction.execute(status -> {
+                var current = requireEditable(itemId);
+                if (current.kind() != WebItemKind.DRAWING) {
+                    throw new IllegalStateException("Only a drawing has shapes to replace.");
+                }
+                repository.updateShapes(itemId, shapes.get(0).anchor(), shapes);
+                return new Edited(repository.findItem(itemId).orElseThrow(), List.of(refOf(current)));
+            });
+            dropScreenshots(result.refs());
+            listeners.fire();
+            return result.item();
+        } finally {
+            itemLock.unlock();
+        }
+    }
+
+    /**
+     * Merges drawings in one transaction: the target takes the shapes and comment, the absorbed items are deleted and the target's now
+     * stale screenshot is dropped. Nothing changes unless every absorbed item is an OPEN DRAWING of the target's revision.
+     * @throws IllegalArgumentException for an unknown target, bad shapes or a too long comment
+     * @throws IllegalStateException when the target is not editable or an absorbed item is not mergeable
+     */
+    public WebItem mergeDrawings(long targetId, List<WebShape> shapes, String comment, List<Long> absorbedIds) {
+        validator.requireAnnotation(WebItemKind.DRAWING, shapes, List.of());
+        validator.requireComment(comment);
+        if (absorbedIds == null || absorbedIds.stream().anyMatch(Objects::isNull) || absorbedIds.contains(targetId)) {
+            throw new IllegalArgumentException("The absorbed items must be other items than the target.");
+        }
+        itemLock.lock();
+        try {
+            var result = transaction.execute(status -> {
+                var target = requireEditable(targetId);
+                if (target.kind() != WebItemKind.DRAWING) {
+                    throw new IllegalStateException("Only a drawing has shapes to replace.");
+                }
+                var refs = new ArrayList<ItemRef>();
+                refs.add(refOf(target));
+                for (var absorbedId : new LinkedHashSet<>(absorbedIds)) {
+                    var absorbed = repository.findItem(absorbedId).orElseThrow(() -> new IllegalStateException("Item not mergeable: " + absorbedId));
+                    if (absorbed.status() != WebItemStatus.OPEN || absorbed.kind() != WebItemKind.DRAWING || absorbed.revisionId() != target.revisionId()) {
+                        throw new IllegalStateException("Item not mergeable: " + absorbedId);
+                    }
+                    refs.add(refOf(absorbed));
+                    repository.deleteItem(absorbedId);
+                }
+                repository.updateShapes(targetId, shapes.get(0).anchor(), shapes);
+                repository.updateComment(targetId, comment);
+                return new Edited(repository.findItem(targetId).orElseThrow(), refs);
+            });
+            dropScreenshots(result.refs());
+            listeners.fire();
+            return result.item();
+        } finally {
+            itemLock.unlock();
+        }
+    }
+
+    private void dropScreenshots(List<ItemRef> refs) {
+        refs.forEach(ref -> bestEffort(() -> screenshots.delete(ref.projectId(), ref.revisionId(), ref.n())));
+    }
+
+    /**
+     * Sets the comment of an OPEN item of a PENDING revision, blank allowed only for DRAWING and SELECTION (auto-saved marks start without one); style changes stay.
+     * @throws IllegalArgumentException for an unknown item or a null comment @throws IllegalStateException when the item is not editable
+     */
+    public WebItem updateComment(long itemId, String comment) {
+        validator.requireComment(comment);
+        var item = transaction.execute(status -> {
+            if (requireEditable(itemId).kind() == WebItemKind.ELEMENT && comment.isBlank()) {
+                throw new IllegalArgumentException("An element item needs a comment.");
+            }
+            repository.updateComment(itemId, comment);
+            return repository.findItem(itemId).orElseThrow();
+        });
+        listeners.fire();
+        return item;
+    }
+
+    private ItemRef refOf(WebItem item) {
+        var projectId = repository.findRevision(item.revisionId()).orElseThrow().projectId();
+        return new ItemRef(item.id(), item.revisionId(), projectId, item.n(), item.status());
+    }
+
+    private WebItem requireEditable(long itemId) {
+        var item = repository.findItem(itemId).orElseThrow(() -> new IllegalArgumentException("Item not found: " + itemId));
+        if (item.status() != WebItemStatus.OPEN || !repository.isPending(item.revisionId())) {
+            throw new IllegalStateException("Only an open item of the pending revision can be edited.");
+        }
+        return item;
     }
 
     /**
@@ -175,13 +303,15 @@ public class WebReviewService {
         listeners.fire();
     }
 
-    public void deleteItem(long itemId) {
+    /** @throws IllegalArgumentException for an unknown item or one of another project; an item of any status can be deleted */
+    public void deleteItem(long projectId, long itemId) {
         var deleted = false;
         itemLock.lock();
         try {
-            var ref = repository.itemRef(itemId);
-            if (ref.isPresent() && Boolean.TRUE.equals(transaction.execute(status -> repository.deleteItem(itemId)))) {
-                bestEffort(() -> screenshots.delete(ref.get().projectId(), ref.get().revisionId(), ref.get().n()));
+            var ref = repository.itemRef(itemId).filter(r -> r.projectId() == projectId)
+                    .orElseThrow(() -> new IllegalArgumentException("Item not found in the project: " + itemId));
+            if (Boolean.TRUE.equals(transaction.execute(status -> repository.deleteItem(itemId)))) {
+                bestEffort(() -> screenshots.delete(ref.projectId(), ref.revisionId(), ref.n()));
                 deleted = true;
             }
         } finally {
@@ -200,8 +330,27 @@ public class WebReviewService {
         itemLock.lock();
         try {
             var ref = repository.itemRef(itemId).orElseThrow(() -> new IllegalArgumentException("Item not found: " + itemId));
+            if (ref.status() != WebItemStatus.OPEN) {
+                return;   // sent or settled meanwhile: its screenshots are gone or final
+            }
             var file = screenshots.save(ref.projectId(), ref.revisionId(), ref.n(), png);
             repository.setScreenshot(itemId, file);
+        } finally {
+            itemLock.unlock();
+        }
+        listeners.fire();
+    }
+
+    /** Forgets the item's screenshot (reference and file) so a re-shoot that fails leaves it counted as missing; a gone item is ignored. */
+    public void clearScreenshot(long itemId) {
+        itemLock.lock();
+        try {
+            var ref = repository.itemRef(itemId);
+            if (ref.isEmpty()) {
+                return;
+            }
+            repository.setScreenshot(itemId, null);
+            bestEffort(() -> screenshots.delete(ref.get().projectId(), ref.get().revisionId(), ref.get().n()));
         } finally {
             itemLock.unlock();
         }
@@ -215,6 +364,10 @@ public class WebReviewService {
      * @throws IllegalArgumentException for an unknown revision or one without open items
      */
     public WebFeedback prepareFeedback(long revisionId) {
+        return prepareFeedback(revisionId, true);
+    }
+
+    public WebFeedback prepareFeedback(long revisionId, boolean includeShots) {
         var feedback = transaction.execute(status -> {
             var revision = repository.findRevision(revisionId).orElseThrow(() -> new IllegalArgumentException("Revision not found: " + revisionId));
             if (revision.status() != ReviewStatus.PENDING) {
@@ -227,7 +380,7 @@ public class WebReviewService {
             items.forEach(item -> repository.markSent(item.id()));
             repository.markRevisionSent(revisionId);
             return feedbackWriter.write(repository.projectName(revision.projectId()), revision, repository.pages(revision.projectId()), items,
-                    screenshots.directory(revision.projectId(), revisionId));
+                    screenshots.directory(revision.projectId(), revisionId), includeShots);
         });
         listeners.fire();
         return feedback;
@@ -240,13 +393,21 @@ public class WebReviewService {
 
     /** @throws IllegalStateException when the revision is not SENT, so OPEN items of a PENDING revision are never stranded */
     public void approve(long revisionId) {
-        transaction.executeWithoutResult(s -> {
-            var revision = repository.findRevision(revisionId).orElseThrow(() -> new IllegalArgumentException("Revision not found: " + revisionId));
-            if (revision.status() != ReviewStatus.SENT) {
-                throw new IllegalStateException("Only a sent revision can be approved.");
-            }
-            repository.approveRevision(revisionId);
-        });
+        itemLock.lock();   // a saveScreenshot in flight finishes before the folder goes, and a later one finds no file to write for a settled item
+        try {
+            var projectId = transaction.execute(s -> {
+                var revision = repository.findRevision(revisionId).orElseThrow(() -> new IllegalArgumentException("Revision not found: " + revisionId));
+                if (revision.status() != ReviewStatus.SENT) {
+                    throw new IllegalStateException("Only a sent revision can be approved.");
+                }
+                repository.approveRevision(revisionId);
+                repository.clearScreenshots(revisionId);
+                return revision.projectId();
+            });
+            bestEffort(() -> screenshots.deleteShots(projectId, revisionId));
+        } finally {
+            itemLock.unlock();
+        }
         listeners.fire();
     }
 
@@ -305,17 +466,18 @@ public class WebReviewService {
         }
     }
 
-    private static void requireContent(ElementAnchor anchor, String comment, List<StyleChange> changes) {
+    private void requireContent(ElementAnchor anchor, String comment, List<StyleChange> changes) {
         if (anchor == null) {
             throw new IllegalArgumentException("The item needs an element.");
         }
         requireContent(comment, changes);
     }
 
-    private static void requireContent(String comment, List<StyleChange> changes) {
+    private void requireContent(String comment, List<StyleChange> changes) {
         if (comment == null || changes == null || changes.stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException("The item needs a comment and a list of style changes (possibly empty).");
         }
+        validator.requireComment(comment);
     }
 
     private static void bestEffort(Runnable fileOperation) {
@@ -324,6 +486,9 @@ public class WebReviewService {
         } catch (UncheckedIOException e) {
             LOG.warn("A web review file could not be updated: {}", e.getCause().getClass().getSimpleName());
         }
+    }
+
+    private record Edited(WebItem item, List<ItemRef> refs) {
     }
 
     private record ScreenshotMove(ItemRef ref, long toRevisionId) {

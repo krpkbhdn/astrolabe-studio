@@ -93,6 +93,7 @@ object Icons {
     val Plug = lucide("plug")
     val Settings = lucide("settings")
     val Camera = lucide("camera")
+    val Image = lucide("image")
     val Log = lucide("scroll-text")
     val Commit = lucide("git-commit-horizontal")
     val Merge = lucide("git-merge")
@@ -124,4 +125,9 @@ object Icons {
     val ZoomOut = lucide("zoom-out")
     val Send = lucide("send")
     val Maximize = lucide("maximize")
+    val Lock = lucide("lock")
+    val LockOpen = lucide("lock-open")
+    val ArrowUpRight = lucide("move-up-right")
+    val Target = lucide("target")
+    val SquareDashed = lucide("square-dashed")
 }

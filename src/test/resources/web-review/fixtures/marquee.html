@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>marquee</title>
+<style>
+  html, body { margin: 0; width: 640px; height: 520px; overflow: hidden; background: #fff; font: 13px sans-serif; }
+  .cards { position: absolute; left: 0; top: 0; width: 400px; height: 150px; }
+  .card { position: absolute; top: 0; width: 120px; height: 140px; box-sizing: border-box; padding: 10px; background: #eee; }
+  #cardA { left: 10px; } #cardB { left: 140px; } #cardC { left: 270px; }
+  .card h3 { margin: 0; height: 30px; line-height: 30px; font-size: 14px; }
+  .card button { display: block; width: 80px; height: 30px; padding: 0; text-align: left; }
+  #mixed { position: absolute; left: 10px; top: 200px; width: 300px; }
+  #mixed h2, #mixed p { margin: 0; height: 30px; line-height: 30px; font-size: 16px; }
+  #mixed button { display: block; width: 100px; height: 30px; padding: 0; margin: 0; text-align: left; }
+  .menu { position: absolute; left: 10px; display: flex; padding: 10px; }
+  #m1 { top: 320px; flex-direction: row; } #m2 { top: 380px; flex-direction: column; }
+  .item { width: 60px; height: 30px; padding: 0; margin: 0; border: 0; box-sizing: border-box; background: #ddd; }
+  #carousel { position: absolute; left: 300px; top: 440px; width: 200px; height: 60px; overflow: hidden; }
+  #track { display: flex; width: 800px; }
+  .slide { flex: none; width: 200px; height: 60px; line-height: 60px; background: #cde; }
+  #shost { position: absolute; left: 400px; top: 150px; width: 200px; height: 30px; }
+</style></head>
+<body>
+<div class="cards">
+  <div id="cardA" class="card"><h3 id="hA">Title A</h3><button id="bA" class="btn"><span id="sA">Buy</span></button></div>
+  <div id="cardB" class="card"><h3 id="hB">Title B</h3><button id="bB" class="btn"><span>Buy</span></button></div>
+  <div id="cardC" class="card"><h3 id="hC">Title C</h3><button id="bC" class="btn"><span>Buy</span></button></div>
+</div>
+<div id="mixed"><h2 id="mh">Heading</h2><p id="mp">Paragraph</p><button id="mb">Go</button></div>
+<nav id="m1" class="menu"><button id="i1" class="item">1</button><button id="i2" class="item">2</button><button id="i3" class="item">3</button><button id="i4" class="item">4</button><button id="i5" class="item">5</button></nav>
+<nav id="m2" class="menu"><button id="j1" class="item">a</button><button id="j2" class="item">b</button><button id="j3" class="item">c</button></nav>
+<div id="carousel"><div id="track"><div id="s1" class="slide">Slide 1</div><div id="s2" class="slide">Slide 2</div><div id="s3" class="slide">Slide 3</div><div id="s4" class="slide">Slide 4</div></div></div>
+<div id="shost"></div>
+<script>
+  var r = document.getElementById('shost').attachShadow({mode: 'open'});
+  r.innerHTML = '<button id="sb" style="width:100px;height:30px;padding:0;text-align:left">Shadow</button>';
+</script>
+</body></html>

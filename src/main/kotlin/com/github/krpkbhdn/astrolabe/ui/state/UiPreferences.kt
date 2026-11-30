@@ -91,6 +91,8 @@ class UiPreferences(
 
     fun setWebHistory(modes: HistoryModes) = update { it.copy(webHistory = modes) }
 
+    fun setWebAttachShots(on: Boolean) = update { it.copy(webAttachShots = on) }
+
     fun setAssistantStartup(mode: AssistantStartup) = update { it.copy(assistantStartup = mode) }
 
     fun cycleAssistantStartup() = update { it.copy(assistantStartup = it.assistantStartup.next()) }

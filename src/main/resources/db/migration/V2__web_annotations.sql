@@ -1,0 +1,3 @@
+ALTER TABLE web_review_item ADD COLUMN kind TEXT NOT NULL DEFAULT 'ELEMENT' CHECK (kind IN ('ELEMENT', 'DRAWING', 'SELECTION'));
+ALTER TABLE web_review_item ADD COLUMN shapes_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE web_review_item ADD COLUMN targets_json TEXT NOT NULL DEFAULT '[]';

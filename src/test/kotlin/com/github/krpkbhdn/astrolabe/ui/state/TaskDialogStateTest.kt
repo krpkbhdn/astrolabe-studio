@@ -22,6 +22,7 @@ import java.time.Instant
 import androidx.compose.ui.text.TextRange
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,7 +39,10 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 
 class TaskDialogStateTest {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val uncaught = CopyOnWriteArrayList<Throwable>()
+
+    // The production code rethrows a non-runtime failure after reporting it; here it must not reach the global handler, which would fail an unrelated runTest.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> uncaught += e })
     private val opened = CopyOnWriteArrayList<String>()
     private val errors = CopyOnWriteArrayList<String>()
     private val createdFor = CopyOnWriteArrayList<Long>()

@@ -40,6 +40,9 @@ private const val HOLD_THRESHOLD_MILLIS = 350L
 private const val FAILURE_SHOWN_MILLIS = 6000L
 private val LINE_BREAKS = Regex("""\s*\R\s*""")
 
+/** Time left until a hold that began [elapsedMillis] ago counts as a hold. */
+internal fun remainingHoldMillis(elapsedMillis: Long): Long = (HOLD_THRESHOLD_MILLIS - elapsedMillis).coerceAtLeast(0L)
+
 /**
  * Hold-Space dictation into one [TextFieldState]. The first Space types a space as usual; if Space is still down after [HOLD_THRESHOLD_MILLIS]
  * the spaces that hold typed are removed and speech is inserted at the caret, coloured until Space is released and the session has flushed.
@@ -118,13 +121,26 @@ class VoiceDictation internal constructor(
             }
             modified || !usable() -> false
             else -> {
-                spaceDown = true
-                armed = true
-                holdTextLength = state.text.length - state.selection.length
-                pending = scope.launch { delay(HOLD_THRESHOLD_MILLIS); activate() }
+                arm(HOLD_THRESHOLD_MILLIS)
                 false
             }
         }
+    }
+
+    /**
+     * Starts a hold whose Space key-down went to another element (a compact box) [elapsedMillis] ago; its release reaches this field as usual.
+     * A Space that is already up ([spaceStillDown] false: a tap that ended before this field had focus) starts nothing.
+     */
+    fun holdStarted(elapsedMillis: Long, spaceStillDown: Boolean = true) {
+        if (!spaceStillDown || spaceDown || holdConsumed || run != null || !usable()) return
+        arm(remainingHoldMillis(elapsedMillis))
+    }
+
+    private fun arm(delayMillis: Long) {
+        spaceDown = true
+        armed = true
+        holdTextLength = state.text.length - state.selection.length
+        pending = scope.launch { delay(delayMillis); activate() }
     }
 
     private fun onSpaceUp(): Boolean {

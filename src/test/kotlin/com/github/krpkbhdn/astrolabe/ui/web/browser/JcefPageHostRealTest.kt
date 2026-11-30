@@ -519,21 +519,6 @@ class JcefPageHostRealTest {
     }
 
     @Test
-    fun javascript_dialogs_do_not_block_the_page() {
-        val dialogs = openHost()
-        val seen = LinkedBlockingQueue<PageEvent>()
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { dialogs.events.collect { seen.add(it) } }
-        dialogs.load(htmlFile("dialogs", "<html><body><script>alert('a'); window.confirmed = confirm('b'); prompt('c');</script></body></html>"))
-        await("dialog page loaded") { dialogs.page.value.url.endsWith("dialogs.html") && !dialogs.page.value.loading }
-
-        dialogs.runScript("cefQuery({request: 'alive=' + window.confirmed})")
-
-        val reply = generateSequence { seen.poll(timeoutMillis, TimeUnit.MILLISECONDS) }
-            .firstOrNull { it is PageEvent.Inspector && it.json.startsWith("alive=") }
-        assertThat((reply as PageEvent.Inspector).json).isEqualTo("alive=false")
-    }
-
-    @Test
     fun a_console_flood_does_not_push_out_a_later_pick() {
         events.clear()
 

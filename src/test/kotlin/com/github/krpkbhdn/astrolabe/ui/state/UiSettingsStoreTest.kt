@@ -171,6 +171,14 @@ class UiSettingsStoreTest {
     }
 
     @Test
+    fun `web attach shots defaults to on and round trips`(@TempDir dir: Path) {
+        val store = UiSettingsStore(dir.resolve("ui.properties"))
+        assertThat(store.load().webAttachShots).isTrue()
+        store.save(UiSettings(webAttachShots = false))
+        assertThat(store.load().webAttachShots).isFalse()
+    }
+
+    @Test
     fun `web history modes default to sent until new feedback and approved hidden, round trip and garbage falls back`(@TempDir dir: Path) {
         val store = UiSettingsStore(dir.resolve("ui.properties"))
         assertThat(store.load().webHistory).isEqualTo(HistoryModes(HistoryVisibility.UNTIL_NEW_REVIEW, HistoryVisibility.HIDE))

@@ -52,7 +52,7 @@ import java.util.concurrent.atomic.AtomicLong
  * flows; sizes in the interface are DIPs, the painted frame is DIP size times the density.
  * Per host a client and message router, so a query always belongs to its page.
  */
-class JcefPageHost(app: CefApp, url: String = "about:blank", private val screenshotTimeout: Duration = WebReviewProperties.DEFAULT_SCREENSHOT_TIMEOUT) : WebPageHost {
+class JcefPageHost(app: CefApp, url: String = "about:blank", private val screenshotTimeout: Duration = WebReviewProperties.DEFAULT_SCREENSHOT_TIMEOUT, private val inspectorBudget: InspectorBudget = InspectorBudget()) : WebPageHost {
     // First, so a rejected URL fails before any native object exists.
     private val initialUrl = NavigationPolicy.require(url)
     private val pageState = MutableStateFlow(PageState(url = initialUrl))
@@ -75,8 +75,6 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
     private val popupFrames = FrameBuffer()
     private val pagePublisher = FramePublisher(pageFrames, ::publishIfCurrent, paintScheduler)
     private val consoleLimit = PerSecondLimit(CONSOLE_PER_SECOND)
-    private val inspectorLimit = PerSecondLimit(INSPECTOR_PER_SECOND)
-    private val hoverLimit = PerSecondLimit(HOVER_PER_SECOND)
     private val closed = AtomicBoolean()
     private val loadLock = Any()
     @Volatile private var created = false
@@ -124,6 +122,7 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
     override fun back() = browser.also { markUserNavigation() }.goBack()
     override fun forward() = browser.also { markUserNavigation() }.goForward()
     override fun reload() = browser.also { markUserNavigation() }.reload()
+    override fun hardReload() = browser.also { markUserNavigation() }.reloadIgnoreCache()
     /** A same-document history step may fire no load event, so the mark expires on its own. */
     private fun markUserNavigation() = userNavigationDeadline.set(System.nanoTime() + USER_NAVIGATION_WINDOW_NANOS)
 
@@ -142,6 +141,7 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
         browser.setWindowlessFrameRate(if (hidden) HIDDEN_FRAME_RATE else VISIBLE_FRAME_RATE)
         if (!hidden) browser.invalidate()
     }
+
     override fun runScript(js: String) = browser.executeJavaScript(js, pageState.value.url, 0)
     override fun key(event: KeyEvent) = browser.sendKeyEvent(event)
 
@@ -180,8 +180,13 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
         )
     }
 
-    override fun capture(xDip: Int, yDip: Int, widthDip: Int, heightDip: Int): ByteArray? =
-        pageFrames.withLatestImage { image, frameDensity -> FrameCrop.png(image, frameDensity, xDip, yDip, widthDip, heightDip) }
+    override fun capture(xDip: Int, yDip: Int, widthDip: Int, heightDip: Int, fit: ShotFit?): ByteArray? =
+        pageFrames.withLatestImage { image, frameDensity -> FrameCrop.image(image, frameDensity, xDip, yDip, widthDip, heightDip, fit) }
+            ?.use { FrameCrop.encode(it) }
+
+    override fun requestPaint() {
+        if (!closed.get()) browser.invalidate()
+    }
 
     override fun screenshot(area: ShotArea, limits: ShotLimits): PageShot? = if (closed.get()) null else shooter().screenshot(area, limits)
 
@@ -210,15 +215,11 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
     private fun inspectorQueries() = object : CefMessageRouterHandlerAdapter() {
         override fun onQuery(b: CefBrowser, f: CefFrame, id: Long, request: String, persistent: Boolean, cb: CefQueryCallback): Boolean {
             // Subframes run foreign pages: only the main frame may talk to the app.
-            if (f.isMain && request.length <= InspectorMessage.MAX_MESSAGE_CHARS && withinInspectorBudget(request)) emit(PageEvent.Inspector(request))
+            if (f.isMain && request.length <= InspectorMessage.maxChars(request) && inspectorBudget.tryAcquire(request)) emit(PageEvent.Inspector(request))
             cb.success("")
             return true
         }
     }
-
-    /** Hover is chatty and has a budget of its own, so it can never use up the budget of picks and clicks. */
-    private fun withinInspectorBudget(json: String) =
-        if (json.startsWith(HOVER_PREFIX)) hoverLimit.tryAcquire() else inspectorLimit.tryAcquire()
 
     private fun displayHandler() = object : CefDisplayHandlerAdapter() {
         override fun onTitleChange(b: CefBrowser, title: String) = pageState.update { it.copy(title = title) }
@@ -353,10 +354,7 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
         private const val BLANK = "about:blank"
         private const val HIDDEN_FRAME_RATE = 1
         private const val VISIBLE_FRAME_RATE = 60
-        private const val HOVER_PREFIX = "{\"type\":\"hover\""
         private const val CONSOLE_PER_SECOND = 200
-        private const val INSPECTOR_PER_SECOND = 100
-        private const val HOVER_PER_SECOND = 40
         private const val EVENT_BUFFER = 1024
         private const val DEFAULT_WIDTH = 800
         private const val DEFAULT_HEIGHT = 600
@@ -364,7 +362,7 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
         private const val SCREEN_DEPTH_PER_COMPONENT = 8
         private const val MAX_CONSOLE_CHARS = 8_000
         private const val WHEEL_UNITS_PER_PIXEL = 1.2
-        private val INSPECTOR_RESOURCES = listOf("00-core", "10-hover", "20-pins", "30-spacing", "40-audit", "50-similar", "60-contrast", "70-stack", "99-api")
+        private val INSPECTOR_RESOURCES = listOf("00-core", "05-geometry", "10-hover", "20-pins", "25-shapes", "30-spacing", "40-audit", "50-similar", "55-select", "60-contrast", "70-stack", "99-api")
             .map { "/web-review/inspector/$it.js" }
 
         private val paintScheduler: ScheduledExecutorService by lazy {
@@ -382,8 +380,8 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
         }
 
         /** Starts CEF on first use; [dataDir] is the app data directory that holds the browser cache. */
-        fun open(dataDir: Path, url: String = "about:blank", screenshotTimeout: Duration = WebReviewProperties.DEFAULT_SCREENSHOT_TIMEOUT): WebPageHost =
-            JcefPageHost(JcefRuntime.start(dataDir), url, screenshotTimeout)
+        fun open(dataDir: Path, url: String = "about:blank", screenshotTimeout: Duration = WebReviewProperties.DEFAULT_SCREENSHOT_TIMEOUT, inspectorBudget: InspectorBudget = InspectorBudget()): WebPageHost =
+            JcefPageHost(JcefRuntime.start(dataDir), url, screenshotTimeout, inspectorBudget)
 
         internal fun consoleLevel(severity: CefSettings.LogSeverity): ConsoleLevel = when (severity) {
             CefSettings.LogSeverity.LOGSEVERITY_VERBOSE -> ConsoleLevel.DEBUG

@@ -1,6 +1,9 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -27,6 +30,8 @@ class WebCanvasTest {
     private val host = FakePageHost()
     private var scene: ImageComposeScene? = null
     private var nanos = 0L
+    private var tool by mutableStateOf(WebTool.POINTER)
+    private val gestures = mutableListOf<GestureEvent>()
 
     @AfterEach
     fun close() {
@@ -34,7 +39,12 @@ class WebCanvasTest {
     }
 
     private fun show(density: Float, interaction: Boolean = true): ImageComposeScene =
-        ImageComposeScene(WIDTH, HEIGHT, Density(density)) { WebCanvas(host, PageViewport((WIDTH / density).toInt(), (HEIGHT / density).toInt()), Modifier, interaction = interaction) }.also {
+        ImageComposeScene(WIDTH, HEIGHT, Density(density)) {
+            WebCanvas(
+                host, PageViewport((WIDTH / density).toInt(), (HEIGHT / density).toInt()), Modifier, interaction = interaction,
+                tool = { tool }, onGesture = { gestures += it },
+            )
+        }.also {
             scene = it
             frames(it, SETTLE_FRAMES)
         }
@@ -112,6 +122,8 @@ class WebCanvasTest {
         assertThat(host.mouseCalls).isEmpty()
         assertThat(host.scrollCalls).isEmpty()
         assertThat(host.scripts.filter { it.contains("pointer(\"move\",100.0,60.0)") }).describedAs(host.scripts.toString()).hasSize(1)
+        // the tooltip rides in the same evaluation as the pointer move
+        assertThat(host.scripts.filter { it.contains("hoverAt(100.0,60.0)") }).singleElement().satisfies({ assertThat(it).contains("pointer(\"move\",100.0,60.0)") })
         assertThat(host.scripts).anyMatch { it.contains("pointer(\"click\",100.0,60.0)") }
         assertThat(host.scripts).anyMatch { it.contains("scrollBy(0.0,100.0,100.0,60.0)") }
     }
@@ -123,5 +135,89 @@ class WebCanvasTest {
         scene = null
 
         assertThat(host.closed).isFalse()
+    }
+
+    private val at = Offset(100f, 60f)
+    private val primary = PointerButtons(isPrimaryPressed = true)
+
+    /** The first event of a fresh scene is its Enter, so a pointer that is already over the canvas is hovered first, like a real mouse. */
+    private fun hover(scene: ImageComposeScene) {
+        scene.sendPointerEvent(PointerEventType.Move, Offset(50f, 50f))
+        scene.sendPointerEvent(PointerEventType.Move, at)
+    }
+
+    private fun press(scene: ImageComposeScene) {
+        hover(scene)
+        gestures.clear()
+        scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = 10, buttons = primary, button = PointerButton.Primary)
+    }
+
+    private fun phases() = gestures.map { it.phase }
+
+    @Test
+    fun `a drawing tool turns press drag release into gesture phases and never reaches the page`() {
+        val scene = show(density = 1f)
+        tool = WebTool.PEN
+        frames(scene, 1)
+        host.mouseCalls.clear()
+        gestures.clear()
+
+        press(scene)
+        scene.sendPointerEvent(PointerEventType.Move, Offset(120f, 70f), buttons = primary)
+        scene.sendPointerEvent(PointerEventType.Release, Offset(120f, 70f), timeMillis = 20, button = PointerButton.Primary)
+
+        assertThat(phases()).containsExactly(GesturePhase.PRESS, GesturePhase.MOVE, GesturePhase.RELEASE)
+        assertThat(host.mouseCalls).isEmpty()
+    }
+
+    @Test
+    fun `leaving the canvas ends a drawing gesture`() {
+        val scene = show(density = 1f)
+        tool = WebTool.PEN
+        frames(scene, 1)
+        gestures.clear()
+
+        press(scene)
+        scene.sendPointerEvent(PointerEventType.Exit, Offset(250f, 60f), buttons = primary)
+
+        assertThat(phases()).containsExactly(GesturePhase.PRESS, GesturePhase.LEAVE)
+    }
+
+    @Test
+    fun `a locked canvas with a drawing tool sends the page no clicks`() {
+        val scene = show(density = 1f, interaction = false)
+        tool = WebTool.ELLIPSE
+        frames(scene, 1)
+        host.mouseCalls.clear()
+        host.scripts.clear()
+
+        press(scene)
+        scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = 20, button = PointerButton.Primary)
+        frames(scene, 3)
+
+        assertThat(host.mouseCalls).isEmpty()
+        assertThat(host.scripts).noneMatch { it.contains("pointer(\"click\"") }
+    }
+
+    @Test
+    fun `the comment tooltip is cleared on press and on a tool change`() {
+        val scene = show(density = 1f)
+        tool = WebTool.PEN
+        frames(scene, 1)
+
+        hover(scene)
+        frames(scene, 3)
+        assertThat(host.scripts).anyMatch { it.contains("hoverAt(100.0,60.0)") }
+        host.scripts.clear()
+        scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = 10, buttons = primary, button = PointerButton.Primary)
+        assertThat(host.scripts).anyMatch { it.contains("hoverClear") }
+
+        scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = 20, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Move, Offset(60f, 40f))
+        frames(scene, 3)
+        host.scripts.clear()
+        tool = WebTool.RECT
+        frames(scene, 2)
+        assertThat(host.scripts).anyMatch { it.contains("hoverClear") }
     }
 }

@@ -25,6 +25,9 @@ public class ReviewImageAnnotator {
     private static final int MIN_BADGE_PX = 16;
     private static final double BADGE_RATIO = 0.025;
     private static final double PIN_RADIUS_FACTOR = 2.5;
+    /** The largest side and pixel count an annotator decodes; the defaults of {@link ReviewProperties}. */
+    public static final int MAX_IMAGE_SIDE_PX = 32_767;
+    public static final long MAX_IMAGE_PIXELS = 64_000_000L;
 
     public void annotate(Path source, Path target, List<ReviewMark> marks) {
         try {
@@ -87,8 +90,13 @@ public class ReviewImageAnnotator {
     }
 
     private void drawBadge(Graphics2D g, ReviewMark mark, int number, int width, int height, int size) {
-        int x = clamp((int) Math.round(mark.x() * width), 0, width - size);
-        int y = clamp((int) Math.round(mark.y() * height), 0, height - size);
+        drawBadge(g, number, (int) Math.round(mark.x() * width), (int) Math.round(mark.y() * height), width, height, size);
+    }
+
+    /** A numbered disc with its top-left corner at (x, y), pulled back inside a width x height canvas. */
+    public static void drawBadge(Graphics2D g, int number, int atX, int atY, int width, int height, int size) {
+        int x = clamp(atX, 0, width - size);
+        int y = clamp(atY, 0, height - size);
         g.setColor(MARK_COLOR);
         g.fillOval(x, y, size, size);
         g.setColor(Color.WHITE);

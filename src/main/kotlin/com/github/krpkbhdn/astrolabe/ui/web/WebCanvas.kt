@@ -56,8 +56,10 @@ fun WebCanvas(
     onPointer: (pagePoint: Offset, canvasOffset: Offset) -> Unit = { _, _ -> },
     canGrabFocus: () -> Boolean = { false },
     focusSignal: Boolean = false,
+    tool: () -> WebTool = { WebTool.POINTER },
+    onGesture: (GestureEvent) -> Unit = {},
 ) {
-    val callbacks = CanvasCallbacks(onContextMenu, onPan, onZoom, onPointer, onAction, hotKeyModes, pageEditing, canGrabFocus)
+    val callbacks = CanvasCallbacks(onContextMenu, onPan, onZoom, onPointer, onAction, hotKeyModes, pageEditing, canGrabFocus, tool, onGesture)
     val density = LocalDensity.current.density
     val frame by host.frame.collectAsState()
     val popup by host.popup.collectAsState()

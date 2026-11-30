@@ -135,7 +135,7 @@ private fun ItemRow(item: WebItem, selected: Boolean, state: WebState, view: Web
             }
             Chip(item.status().name.lowercase().replaceFirstChar(Char::titlecase), tint)
             item.viewport()?.let { Chip(viewportLabel(it), colors.neutral) }
-            Label(item.anchor().tag().orEmpty(), Modifier.weight(1f), color = colors.textTertiary, style = Type.monoSmall)
+            Label(itemKindLabel(item), Modifier.weight(1f), color = colors.textTertiary, style = Type.monoSmall)
             ItemActions(item, state, view)
         }
         Label(item.comment().ifBlank { "No comment" }, color = if (item.comment().isBlank()) colors.textTertiary else colors.textPrimary, maxLines = 3)
@@ -151,7 +151,7 @@ private fun ItemActions(item: WebItem, state: WebState, view: WebView) {
     } else {
         IconButton(Icons.Undo, { state.setStatus(item, WebItemStatus.OPEN) }, tooltip = "Reopen")
     }
-    IconButton(Icons.Trash, { state.delete(item) }, tooltip = "Delete", tint = colors.danger)
+    IconButton(Icons.Trash, { state.delete(view, item) }, tooltip = "Delete", tint = colors.danger)
 }
 
 @Composable

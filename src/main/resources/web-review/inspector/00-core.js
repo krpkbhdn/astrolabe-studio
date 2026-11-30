@@ -27,9 +27,10 @@ function safe(fn, fallback, module) {
 var queue = [];
 var MAX_SELECTOR = 1000;   // the host's limit; it would truncate a longer selector, which could name another element
 function tooLong(s) { return typeof s === 'string' && s.length > MAX_SELECTOR; }
+function longAnchor(a) { return !!a && (tooLong(a.selector) || tooLong(a.xpath)); }
 function hasLongSelector(msg) {
-  var t = msg && msg.target, items = msg && msg.items || [];
-  return !!(t && (tooLong(t.selector) || tooLong(t.xpath))) || items.some(function (i) { return tooLong(i.selector); });
+  var s = msg && msg.shape;
+  return !!msg && (longAnchor(msg.target) || (msg.items || []).some(longAnchor) || (!!s && (longAnchor(s.anchor) || (s.covers || []).some(longAnchor))));
 }
 function send(msg) {
   try {
@@ -68,6 +69,8 @@ var CSS_TEXT =
   '.pin.lost{border-style:dashed;opacity:.65}' +
   '.tip{position:fixed;display:none;pointer-events:none;background:#1f2937;color:#fff;padding:2px 6px;' +
   'border-radius:3px;font:11px/16px ui-monospace,Consolas,monospace;white-space:nowrap;max-width:60vw;overflow:hidden}' +
+  '.ctip{position:fixed;display:none;pointer-events:none;background:#1f2937;color:#fff;padding:6px 8px;border-radius:6px;' +
+  'font:12px/16px system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;max-width:280px;box-shadow:0 2px 8px rgba(0,0,0,.4)}' +
   '.flash{position:fixed;pointer-events:none;outline:3px solid #f43f5e;background:rgba(244,63,94,.2);animation:f 1.2s ease-out forwards}' +
   '@keyframes f{0%{opacity:1}100%{opacity:0}}';
 try {
@@ -170,6 +173,14 @@ function schedule(name) {
 function tipLine(fn) { tipFns.push(fn); }
 function onOptions(fn) { optionFns.push(fn); }
 function api(name, fn) { apis[name] = fn; }
+// Defaults mirror astrolabe.web-review.* (max-shapes, max-covers, max-targets, max-freehand-points, max-rel) until the host sends setLimits.
+var limits = { maxShapes: 20, maxCovers: 10, maxTargets: 200, maxPoints: 512, maxRel: 20 };
+api('setLimits', function (l) {
+  Object.keys(limits).forEach(function (k) {
+    var v = Number(l && l[k]);
+    if (v > 0 && isFinite(v)) limits[k] = k === 'maxRel' ? v : Math.floor(v);
+  });
+});
 var describeFns = []; // fn(el, target): a module adds its fields to describe()
 function onDescribe(fn) { describeFns.push(fn); }
 
@@ -459,7 +470,7 @@ function elementBoxPath(ctx, el, rect, o) {
 }
 
 C.elementBoxPath = elementBoxPath; C.radiiOf = radiiOf;
-C.VERSION = VERSION; C.MAX_VISITED = MAX_VISITED;
+C.VERSION = VERSION; C.MAX_VISITED = MAX_VISITED; C.limits = limits; C.longAnchor = longAnchor; C.tooLong = tooLong;
 C.safe = safe; C.send = send; C.opts = opts; C.state = state; C.apis = apis; C.stats = stats;
 C.tipFns = tipFns;
 C.host = host; C.shadow = shadow; C.tip = tip; C.mount = mount;

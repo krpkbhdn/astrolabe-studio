@@ -37,6 +37,7 @@ import com.github.krpkbhdn.astrolabe.ui.web.input.WebInputMapper
 import com.github.krpkbhdn.astrolabe.ui.web.input.WebInputSink
 import com.github.krpkbhdn.astrolabe.ui.web.input.keyModifierMask
 import java.awt.Cursor
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import java.awt.event.MouseEvent
 
@@ -58,21 +59,29 @@ internal fun Modifier.inputHandling(
     val mapper = remember(host) { WebInputMapper(host.asSink()) }
     val guard = remember { ShortcutGuard() }
     val hotKeys = remember { HotKeyGuard() }
-    val locked = remember(host) { LockedPointer(host) }
+    val sender = remember(host) { PointSender(host) }
+    LaunchedEffect(sender) { sender.run() }
+    // the comment tooltip belongs to the pointer state it was shown in
+    LaunchedEffect(callbacks.tool(), interaction, blocked) { sender.clearHover() }
     val currentViewport = rememberUpdatedState(viewport)
     val currentCallbacks = rememberUpdatedState(callbacks)
     val currentInteraction = rememberUpdatedState(interaction)
     val currentBlocked = rememberUpdatedState(blocked)
+    val tool = callbacks.tool()
     val spaceDown = remember { java.util.concurrent.atomic.AtomicBoolean() }
     // A held button or hover state must not outlive the switch: CEF keeps :hover until it sees the pointer leave.
     LaunchedEffect(interaction, mapper) {
         if (!interaction) mapper.releaseAll()
     }
+    // A tool takes the mouse from the page just like the lock does.
+    LaunchedEffect(tool, mapper) {
+        if (tool != WebTool.POINTER) mapper.releaseAll()
+    }
     LaunchedEffect(blocked, mapper) {
         if (blocked) mapper.releaseAll()
     }
-    LaunchedEffect(interaction, locked) {
-        if (!interaction) try { locked.run() } finally { locked.leave() }
+    LaunchedEffect(interaction, sender) {
+        if (!interaction) try { awaitCancellation() } finally { sender.leave() }
     }
     return focusRequester(focus)
         .onFocusChanged {
@@ -97,10 +106,10 @@ internal fun Modifier.inputHandling(
             }
         }
         .focusable()
-        .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(cursor)))
+        .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(if (tool == WebTool.POINTER) cursor else Cursor.CROSSHAIR_CURSOR)))
         // Keyed on stable values only: a restart mid-gesture would drop the pan and the held button.
         .pointerInput(mapper, density) {
-            forwardPointer(mapper, locked, density, { currentViewport.value }, focus, { currentCallbacks.value }, currentInteraction::value, currentBlocked::value, spaceDown::get)
+            forwardPointer(mapper, sender, density, { currentViewport.value }, focus, { currentCallbacks.value }, currentInteraction::value, currentBlocked::value, spaceDown::get)
         }
 }
 
@@ -113,36 +122,59 @@ internal class CanvasCallbacks(
     val hotKeyModes: () -> HotKeyModes,
     val pageEditing: () -> Boolean,
     val canGrabFocus: () -> Boolean,
+    val tool: () -> WebTool,
+    val onGesture: (GestureEvent) -> Unit,
 )
 
 /**
  * Drives the inspector while real mouse input is not forwarded to the page: moves are conflated to one per frame and sent only
- * when the CSS point changes.
+ * when the CSS point changes. A move sent while the lock drives the pointer carries the inspector pointer and the comment tooltip
+ * in one script, so a mouse move costs one evaluation.
  */
-private class LockedPointer(private val host: WebPageHost) {
-    private val pending = java.util.concurrent.atomic.AtomicReference<IntOffset?>()
-    private val sent = java.util.concurrent.atomic.AtomicReference<IntOffset?>()
+private class PointSender(private val host: WebPageHost) {
+    private class Move(val at: IntOffset, val drivesPointer: Boolean)
+
+    private val pending = java.util.concurrent.atomic.AtomicReference<Move?>()
+    private val pointerAt = java.util.concurrent.atomic.AtomicReference<IntOffset?>()
+    private val hoverAtPoint = java.util.concurrent.atomic.AtomicReference<IntOffset?>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
-    fun move(x: Int, y: Int) {
-        pending.set(IntOffset(x, y))
+    fun move(x: Int, y: Int, drivesPointer: Boolean) {
+        pending.set(Move(IntOffset(x, y), drivesPointer))
         wake.trySend(Unit)
     }
 
-    fun click(x: Int, y: Int) = host.runScript(InspectorBridge.pointer("click", x.toDouble(), y.toDouble()))
+    /** Hides the comment tooltip; the inspector pointer stays where it is. */
+    fun clearHover() {
+        pending.set(null)
+        if (hoverAtPoint.getAndSet(null) != null) host.runScript(InspectorBridge.hoverClear())
+    }
 
+    /** The pointer left the canvas: both the inspector pointer and the tooltip go. */
     fun leave() {
         pending.set(null)
-        if (sent.getAndSet(null) != null) host.runScript(InspectorBridge.pointer("leave", 0.0, 0.0))
+        val scripts = listOfNotNull(
+            if (pointerAt.getAndSet(null) != null) InspectorBridge.pointer("leave", 0.0, 0.0) else null,
+            if (hoverAtPoint.getAndSet(null) != null) InspectorBridge.hoverClear() else null,
+        )
+        if (scripts.isNotEmpty()) host.runScript(scripts.joinToString(";"))
     }
+
+    fun click(x: Int, y: Int) = host.runScript(InspectorBridge.pointer("click", x.toDouble(), y.toDouble()))
 
     fun scroll(dx: Double, dy: Double, x: Int, y: Int) = host.runScript(InspectorBridge.scrollBy(dx, dy, x.toDouble(), y.toDouble()))
 
     suspend fun run() {
         for (ignored in wake) {
             withFrameNanos {}
-            val point = pending.getAndSet(null) ?: continue
-            if (sent.getAndSet(point) != point) host.runScript(InspectorBridge.pointer("move", point.x.toDouble(), point.y.toDouble()))
+            val move = pending.getAndSet(null) ?: continue
+            val x = move.at.x.toDouble()
+            val y = move.at.y.toDouble()
+            val scripts = listOfNotNull(
+                if (move.drivesPointer && pointerAt.getAndSet(move.at) != move.at) InspectorBridge.pointer("move", x, y) else null,
+                if (hoverAtPoint.getAndSet(move.at) != move.at) InspectorBridge.hoverAt(x, y) else null,
+            )
+            if (scripts.isNotEmpty()) host.runScript(scripts.joinToString(";"))
         }
     }
 }
@@ -167,7 +199,7 @@ private fun forwardKey(host: WebPageHost, guard: ShortcutGuard, awt: java.awt.ev
 @OptIn(ExperimentalComposeUiApi::class)
 private suspend fun PointerInputScope.forwardPointer(
     mapper: WebInputMapper,
-    locked: LockedPointer,
+    sender: PointSender,
     density: Float,
     viewport: () -> PageViewport,
     focus: FocusRequester,
@@ -180,11 +212,13 @@ private suspend fun PointerInputScope.forwardPointer(
         var secondarySwallowed = false
         var panning = false
         var pageHeld = 0
+        var gestureHeld = false
         var lastPan = Offset.Zero
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val change = event.changes.first()
-            if (blocked()) {
+            val route = InputRouting.route(callbacks().tool(), interaction(), blocked())
+            if (route == PointerRoute.BLOCKED) {
                 pageHeld = 0
                 panning = false
                 event.changes.forEach { it.consume() }
@@ -192,8 +226,10 @@ private suspend fun PointerInputScope.forwardPointer(
             }
             val view = viewport()
             val c = callbacks()
-            val live = interaction()
+            val drawing = route == PointerRoute.TOOL
+            val live = route == PointerRoute.PAGE
             if (!live) pageHeld = 0
+            val ctrl = event.keyboardModifiers.isCtrlPressed
             val canvasDp = Offset(change.position.x / density, change.position.y / density)
             val page = view.toPage(canvasDp)
             val x = page.x.toInt()
@@ -207,7 +243,15 @@ private suspend fun PointerInputScope.forwardPointer(
             val spacePan = event.button == PointerButton.Primary && spaceDown()
             if (inside && event.type == PointerEventType.Enter && c.canGrabFocus()) focus.requestFocus()
             if (event.type == PointerEventType.Press) secondarySwallowed = false
-            if (event.type == PointerEventType.Move && !event.changes.any { it.pressed }) pageHeld = 0
+            if (event.type == PointerEventType.Press || event.type == PointerEventType.Scroll || event.type == PointerEventType.Exit || live) sender.clearHover()
+            else if (event.type == PointerEventType.Move) { if (inside && !gestureHeld) sender.move(x, y, drivesPointer = !drawing) else sender.clearHover() }
+            if (event.type == PointerEventType.Move && !event.changes.any { it.pressed }) {
+                pageHeld = 0
+                if (gestureHeld) {
+                    gestureHeld = false
+                    c.onGesture(GestureEvent(GesturePhase.RELEASE, GesturePoint(page.x, page.y), shift, ctrl))
+                }
+            }
             when (event.type) {
                 PointerEventType.Press -> if ((middle || spacePan) && inside && canPan) {
                     panning = true
@@ -217,15 +261,23 @@ private suspend fun PointerInputScope.forwardPointer(
                     if (secondary && !shift) {
                         secondarySwallowed = true
                         c.onContextMenu(page, change.position)
+                    } else if (drawing) {
+                        if (event.button == PointerButton.Primary) {
+                            gestureHeld = true
+                            c.onGesture(GestureEvent(GesturePhase.PRESS, GesturePoint(page.x, page.y), shift, ctrl))
+                        }
                     } else if (live) {
                         pageHeld++
                         mapper.press(x, y, awtButton(event), keys, change.uptimeMillis)
-                    } else if (event.button == PointerButton.Primary) locked.click(x, y)
+                    } else if (event.button == PointerButton.Primary) sender.click(x, y)
                 }
                 PointerEventType.Release ->
                     if (panning && (middle || event.button == PointerButton.Primary)) panning = false
                     else if (secondary && secondarySwallowed) secondarySwallowed = false
-                    else if (pageHeld > 0) {
+                    else if (gestureHeld) {
+                        gestureHeld = false
+                        c.onGesture(GestureEvent(GesturePhase.RELEASE, GesturePoint(page.x, page.y), shift, ctrl))
+                    } else if (pageHeld > 0) {
                         pageHeld--
                         mapper.release(x, y, awtButton(event), keys)
                     }
@@ -234,16 +286,18 @@ private suspend fun PointerInputScope.forwardPointer(
                     if (panning) {
                         c.onPan((lastPan.x - canvasDp.x).toDouble(), (lastPan.y - canvasDp.y).toDouble())
                         lastPan = canvasDp
+                    } else if (drawing) {
+                        if (inside || gestureHeld) c.onGesture(GestureEvent(GesturePhase.MOVE, GesturePoint(page.x, page.y), shift, ctrl))
                     } else if (!live) {
-                        if (inside) locked.move(x, y) else locked.leave()
+                        if (!inside) sender.leave()
                     } else if (inside || pageHeld > 0) mapper.move(x, y, keys)
                 }
-                PointerEventType.Exit -> if (live) mapper.exit(x, y) else locked.leave()
+                PointerEventType.Exit -> if (drawing) c.onGesture(GestureEvent(GesturePhase.LEAVE, GesturePoint(page.x, page.y), shift, ctrl)) else if (live) mapper.exit(x, y) else sender.leave()
                 PointerEventType.Scroll ->
-                    if (event.keyboardModifiers.isCtrlPressed) c.onZoom(canvasDp, if (change.scrollDelta.y < 0) 1 else -1)
+                    if (ctrl) c.onZoom(canvasDp, if (change.scrollDelta.y < 0) 1 else -1)
                     else if (shift && inside && view.maxPanX > 0) c.onPan(change.scrollDelta.y * PAN_NOTCH_DP, change.scrollDelta.x * PAN_NOTCH_DP)
                     else if (inside && live) mapper.wheel(x, y, change.scrollDelta.y)
-                    else if (inside) locked.scroll(change.scrollDelta.x * WebInputMapper.PIXELS_PER_NOTCH.toDouble(), change.scrollDelta.y * WebInputMapper.PIXELS_PER_NOTCH.toDouble(), x, y)
+                    else if (inside) sender.scroll(change.scrollDelta.x * WebInputMapper.PIXELS_PER_NOTCH.toDouble(), change.scrollDelta.y * WebInputMapper.PIXELS_PER_NOTCH.toDouble(), x, y)
             }
             if (event.type == PointerEventType.Release && !event.changes.any { it.pressed }) pageHeld = 0
             change.consume()
