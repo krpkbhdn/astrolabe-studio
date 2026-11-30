@@ -21,7 +21,7 @@ Visual review of what Claude builds (screenshots and live websites), agent teams
 
 ![Overview](docs/images/overview.png)
 
-**Contents:** [Why](#why) · [Visual review](#visual-review) · [Web review](#web-review) · [Quick start](#quick-start) · [Features](#features) · [Screenshots](#screenshots) · [Requirements](#requirements) · [Install](#install) · [Build from source](#build-and-run-from-source) · [Build installers](#build-installers) · [Shortcuts](#keyboard-shortcuts) · [Configuration](#configuration) · [Support](#support-the-project) · [License](#license)
+**Contents:** [Why](#why) · [Web review](#web-review) · [Visual review](#visual-review) · [Quick start](#quick-start) · [Features](#features) · [Screenshots](#screenshots) · [Requirements](#requirements) · [Install](#install) · [Build from source](#build-and-run-from-source) · [Build installers](#build-installers) · [Shortcuts](#keyboard-shortcuts) · [Configuration](#configuration) · [Support](#support-the-project) · [License](#license)
 
 ## Why
 
@@ -32,6 +32,25 @@ becomes a dialog you can answer without hunting for the right terminal.
 The feature no other Claude Code tool has is **Visual review**: when Claude changes a UI, you mark up its screenshots and send the marks straight back.
 
 Everything runs **locally on your own Claude Code installation**. There is no server component and nothing proxies your sessions.
+
+## Web review
+
+Claude builds a website; you review the running page itself, not just screenshots. The **Web** tab (`Alt+F11`) embeds Chromium (JCEF), so you click the real page and tell Claude exactly what to change.
+
+![Web review: comments, drawings and sending marks to a Claude session](docs/images/web-review.gif)
+
+- **Pick elements** (`I`) and leave a comment: a numbered pin is anchored to the element (selector, XPath, computed styles, source hint).
+- **Draw on the page**: pen (`P`), rectangle (`B`), ellipse (`E`), arrow (`A`), ring an element (`C`) and a marquee selection of many elements (`M`). Marks are anchored to page elements, saved automatically, can carry a comment (`Q`) and are rendered onto the screenshots that go to Claude. The prompt tells Claude how to read crosses, circles and arrows.
+- **Edit styles live** in the inspector and see the result at once; the changes go into the feedback.
+- **Device mode**: mobile, tablet and desktop presets or a custom size, rotation and zoom up to 400%; feedback is scoped per device category.
+- **Overlays**: spacing, audit, similar elements and contrast, plus a layer stack under the cursor (right-click).
+- **Screenshots to Review**: the visible part, the whole page or a dragged region go to the Review tab (`S`, `Shift+S`, `R`).
+- **Lock** (`L`) turns page interaction off so you can draw and pick without clicking through; `F5` / `Ctrl+F5` reload the page.
+- **Send** puts the open items into the bound or a chosen session as a prompt (through its queue), or starts a new one; **Approve** settles the revision.
+
+Plain-key hotkeys work on the web canvas only. The Web tab needs the JCEF flavour of JetBrains Runtime (`jbrsdk_jcef`); the build checks it, and without it the tab explains what is missing.
+
+**Review or Web?** Use [Visual review](#visual-review) for images Claude produced (screenshots, mockups); use Web review for a page that is running right now.
 
 ## Visual review
 
@@ -57,25 +76,6 @@ the annotated images go back into the session. No more describing "the third but
 Reviews older than 7 days are deleted automatically (`astrolabe.review.retention`).
 
 Bonus: the bundled plugin skill `visual-review` teaches Claude to take and submit screenshots on its own.
-
-## Web review
-
-Claude builds a website; you review the running page itself, not just screenshots. The **Web** tab (`Alt+F11`) embeds Chromium (JCEF), so you click the real page and tell Claude exactly what to change.
-
-![Web tab: inspector, pins and device mode](docs/images/web-review.png)
-
-- **Pick elements** (`I`) and leave a comment: a numbered pin is anchored to the element (selector, XPath, computed styles, source hint).
-- **Draw on the page**: pen (`P`), rectangle (`B`), ellipse (`E`), arrow (`A`), ring an element (`C`) and a marquee selection of many elements (`M`). Marks are anchored to page elements, saved automatically, can carry a comment (`Q`) and are rendered onto the screenshots that go to Claude. The prompt tells Claude how to read crosses, circles and arrows.
-- **Edit styles live** in the inspector and see the result at once; the changes go into the feedback.
-- **Device mode**: mobile, tablet and desktop presets or a custom size, rotation and zoom up to 400%; feedback is scoped per device category.
-- **Overlays**: spacing, audit, similar elements and contrast, plus a layer stack under the cursor (right-click).
-- **Screenshots to Review**: the visible part, the whole page or a dragged region go to the Review tab (`S`, `Shift+S`, `R`).
-- **Lock** (`L`) turns page interaction off so you can draw and pick without clicking through; `F5` / `Ctrl+F5` reload the page.
-- **Send** puts the open items into the bound or a chosen session as a prompt (through its queue), or starts a new one; **Approve** settles the revision.
-
-Plain-key hotkeys work on the web canvas only. The Web tab needs the JCEF flavour of JetBrains Runtime (`jbrsdk_jcef`); the build checks it, and without it the tab explains what is missing.
-
-**Review or Web?** Use [Visual review](#visual-review) for images Claude produced (screenshots, mockups); use Web review for a page that is running right now.
 
 ## Quick start
 
