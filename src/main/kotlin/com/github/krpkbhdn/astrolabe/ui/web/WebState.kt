@@ -61,8 +61,13 @@ class WebState(
 ) {
     private val drafts = WebDrafts(service, scope, reportError)
     private val context = WebContextActions(scope, notify = reportError) { view, target -> drafts.captureAtPick(view, target) }
-    private val events = WebPageEvents(service, drafts, scope, reportError, context)
-    private val delivery = WebDelivery(service, enqueue, startSession, live, scope, reportError, teamOptions)
+    private val annotations = WebAnnotations(
+        service, reviewService::limits, { service.annotationLimits().maxShapes() }, scope, reportError, ::stopPicking, canShoot = { screenshots.photographable(it) }, pushPins = { events.pushPins(it) },
+    )
+    private val events: WebPageEvents = WebPageEvents(service, drafts, scope, reportError, context, annotations)
+    private val delivery = WebDelivery(service, enqueue, startSession, live, scope, reportError, teamOptions) { projectId ->
+        pool.find(projectId)?.let { annotations.flush(it) }
+    }
     private val targets = WebCaptureTargets(reviewService, scope, reportError)
     private val screenshots = WebScreenshots(reviewService, targets, onCaptured, confirm, scope, reportError, clock)
 
@@ -138,7 +143,10 @@ class WebState(
 
     fun shown(projectId: Long) = pool.shown(projectId)
 
-    fun hidden(projectId: Long) = pool.hidden(projectId)
+    fun hidden(projectId: Long) {
+        pool.hidden(projectId)
+        pool.find(projectId)?.let { annotations.endChip(it) }   // a hidden tab keeps no open chip, so nothing polls the page for it
+    }
 
     internal fun sweepIdle() = pool.closeIdle()
 
@@ -207,8 +215,14 @@ class WebState(
         val toggles = view.toggles
         when (action) {
             WebAction.TogglePick -> togglePick(view)
+            WebAction.Reload -> view.host.reload()
+            WebAction.HardReload -> view.host.hardReload()
             WebAction.StickyPick -> stickyPick(view)
-            WebAction.QuickFeedback -> context.openQuick(view)
+            WebAction.QuickFeedback -> quickFeedback(view)
+            WebAction.CommentSelection -> annotations.openSelectionComment(view)
+            WebAction.DeleteMarks -> annotations.deleteMarks(view)
+            WebAction.EscapeAnnotation -> escapeAnnotation(view)
+            is WebAction.SelectTool -> annotations.selectTool(view, action.tool)
             WebAction.ToggleOverlays -> setToggles(view, toggles.toggleMaster())
             is WebAction.ToggleGroup -> setToggles(view, toggles.toggleGroup(action.group))
             WebAction.ToggleLock -> view.interaction = !view.interaction
@@ -226,6 +240,47 @@ class WebState(
     }
 
     fun canShoot(view: WebView) = screenshots.canShoot(view)
+
+    /** Q: the page selection's card first, then the comment of the selected existing item, else feedback on the element under the pointer. */
+    private fun quickFeedback(view: WebView) {
+        val item = annotations.selectedItem(view)
+        when (QuickRoute.of(view.annotations.commentReady, item?.kind(), annotations.freshHint(view))) {
+            QuickRoute.SELECTION_CARD -> annotations.openSelectionComment(view)
+            QuickRoute.MARK_COMMENT -> annotations.editMarkComment(view, item!!)
+            QuickRoute.SELECTION_ITEM -> annotations.editSelectionItem(view, item!!)
+            QuickRoute.ELEMENT_ITEM -> {
+                view.pinEditAnchor = view.lastPointer?.canvas ?: view.layoutCentre()
+                editItem(view, item!!)
+            }
+            QuickRoute.ELEMENT_UNDER_POINTER -> context.openQuick(view)
+        }
+    }
+
+    /** Esc on the canvas ends the nearest thing first, in the order [escapeStep] defines; the "Press Q" hint of a selected mark goes first and leaves the mark selected. */
+    private fun escapeAnnotation(view: WebView) {
+        if (view.annotations.existingHint) return annotations.endChip(view)
+        when (escapeStep(view.annotations.escapeState(view.regionSelecting, view.contextMenu != null, view.toggles.pick))) {
+            EscapeStep.REGION -> view.regionSelecting = false
+            EscapeStep.POPOVER -> closeMenu(view)
+            EscapeStep.GESTURE -> annotations.cancelGesture(view)
+            EscapeStep.PICK -> stopPicking(view)
+            EscapeStep.SELECTION -> annotations.clearSelection(view)
+            EscapeStep.TOOL_TO_POINTER -> annotations.selectTool(view, WebTool.POINTER)
+            EscapeStep.PASS_TO_PAGE -> Unit
+        }
+    }
+
+    fun onGesture(view: WebView, event: GestureEvent) = annotations.onGesture(view, event)
+
+    fun chipTyped(view: WebView, insert: String) = annotations.chipTyped(view, insert)
+
+    fun submitChip(view: WebView) = annotations.submitChip(view)
+
+    fun escapeChip(view: WebView) = annotations.escapeChip(view)
+
+    fun endChip(view: WebView) = annotations.endChip(view)
+
+    fun autoSaveChip(view: WebView) = annotations.autoSaveChip(view)
 
     /** Reviews of the project a screenshot can join (pending, observable). */
     fun captureTargets(projectId: Long) = targets.targets(projectId)
@@ -265,6 +320,7 @@ class WebState(
     }
 
     private fun startPicking(view: WebView, sticky: Boolean) {
+        annotations.selectTool(view, WebTool.POINTER)
         setToggles(view, view.toggles.copy(pick = true))
         view.stickyPick = sticky && view.toggles.pick
     }
@@ -275,6 +331,7 @@ class WebState(
 
     /** Esc on a menu or popover: drops a late inspect answer with it, and a feedback popover takes its draft along, as its own Esc does. */
     private fun closeMenu(view: WebView) {
+        if (view.annotations.commentOpen) return annotations.escapeChip(view)
         val feedback = view.contextMenu?.feedback == true
         WebContextActions.dismiss(view)
         if (feedback) cancelDraft(view)
@@ -285,7 +342,7 @@ class WebState(
 
     fun requestInspect(view: WebView, selector: String, reason: String) = context.requestInspect(view, selector, reason)
 
-    fun deleteOnKey(view: WebView, item: WebItem, key: Key, modified: Boolean): Boolean = ItemKeys.onKey(view, item, key, modified, ::delete)
+    fun deleteOnKey(view: WebView, item: WebItem, key: Key, modified: Boolean): Boolean = ItemKeys.onKey(view, item, key, modified) { delete(view, it) }
 
     fun editStyle(view: WebView, property: String, value: String) = drafts.editStyle(view, property, value)
 
@@ -309,7 +366,7 @@ class WebState(
 
     fun setStatus(item: WebItem, status: WebItemStatus) = guarded { service.setStatus(item.id(), status) }
 
-    fun delete(item: WebItem) = guarded { service.deleteItem(item.id()) }
+    fun delete(view: WebView, item: WebItem) = guarded { service.deleteItem(view.projectId, item.id()) }
 
     fun approve(revision: WebRevision) = guarded { service.approve(revision.id()) }
 

@@ -4,14 +4,23 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
@@ -92,9 +101,25 @@ fun WebScreen(projectId: Long, state: WebState, modifier: Modifier = Modifier) {
                     onPan = panBy,
                     onContextMenu = { page, canvas -> state.openContextMenu(view, page, canvas) },
                     canGrabFocus = view::canGrabCanvasFocus,
-                    focusSignal = view.contextMenu == null && view.itemPopover == null && !view.regionSelecting,
+                    focusSignal = view.contextMenu == null && view.itemPopover == null && !view.regionSelecting && !view.annotations.commentOpen,
+                    tool = { view.annotations.tool },
+                    onGesture = { state.onGesture(view, it) },
                 )
                 WebPageOverlay(view, state, viewport)
+                // observed, not read with .value: the palette must enable the moment the page opens, not at the next unrelated recomposition
+                val page by view.host.page.collectAsState()
+                var paletteBounds by remember { mutableStateOf<Rect?>(null) }
+                // The palette claims the pointer over its whole area, so a click on its padding never reaches the page canvas below.
+                WebToolPalette(
+                    view.annotations.tool, { state.perform(view, WebAction.SelectTool(it)) }, !view.interaction, { state.perform(view, WebAction.ToggleLock) },
+                    screenshotEntries(state.canShoot(view)) { state.perform(view, it) }, view.shooting || view.regionSelecting,
+                    view.annotations.selectionCount, { state.perform(view, WebAction.CommentSelection) },
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                        .onPlaced { paletteBounds = Rect(it.positionInParent(), androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())) },
+                    // tools need a loaded page, not a revision: the first mark creates the pending one
+                    enabled = WebToolPaletteModel.pageReady(page.url),
+                )
+                WebAnnotationChip(view, state, viewport, paletteBounds)
                 if (view.regionSelecting) {
                     WebRegionSelect(viewport, onSelected = { state.regionSelected(view, it) }, onCancel = { state.perform(view, WebAction.CancelRegion) })
                 }

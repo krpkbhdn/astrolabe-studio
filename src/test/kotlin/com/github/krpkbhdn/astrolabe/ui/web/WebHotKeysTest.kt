@@ -96,6 +96,40 @@ class WebHotKeysTest {
     }
 
     @Test
+    fun `tool keys select their tool, only plain and not while editing`() {
+        val keys = mapOf(
+            KeyEvent.VK_V to WebTool.POINTER, KeyEvent.VK_M to WebTool.SELECT, KeyEvent.VK_P to WebTool.PEN,
+            KeyEvent.VK_B to WebTool.RECT, KeyEvent.VK_E to WebTool.ELLIPSE, KeyEvent.VK_A to WebTool.ARROW,
+            KeyEvent.VK_C to WebTool.RING,
+        )
+        keys.forEach { (key, tool) ->
+            assertThat(resolve(key)).isEqualTo(WebAction.SelectTool(tool))
+            assertThat(resolve(key, shift)).isNull()
+            assertThat(resolve(key, InputEvent.CTRL_DOWN_MASK)).isNull()
+            assertThat(resolve(key, editing = true)).isNull()
+        }
+    }
+
+    @Test
+    fun `every tool hotkey matches the key in WebTool`() {
+        WebTool.entries.forEach {
+            assertThat(resolve(KeyEvent.getExtendedKeyCodeForChar(it.key.code))).isEqualTo(WebAction.SelectTool(it))
+        }
+    }
+
+    @Test
+    fun `escapeStep picks the first applicable step in order`() {
+        val all = EscapeState(true, true, true, true, true, WebTool.PEN)
+        assertThat(escapeStep(all)).isEqualTo(EscapeStep.REGION)
+        assertThat(escapeStep(all.copy(regionActive = false))).isEqualTo(EscapeStep.POPOVER)
+        assertThat(escapeStep(all.copy(regionActive = false, popoverOpen = false))).isEqualTo(EscapeStep.GESTURE)
+        assertThat(escapeStep(EscapeState(pickActive = true, selectionNonEmpty = true, tool = WebTool.PEN))).isEqualTo(EscapeStep.PICK)
+        assertThat(escapeStep(EscapeState(selectionNonEmpty = true, tool = WebTool.PEN))).isEqualTo(EscapeStep.SELECTION)
+        assertThat(escapeStep(EscapeState(tool = WebTool.PEN))).isEqualTo(EscapeStep.TOOL_TO_POINTER)
+        assertThat(escapeStep(EscapeState())).isEqualTo(EscapeStep.PASS_TO_PAGE)
+    }
+
+    @Test
     fun `Esc ends a plain pick in any mode`() {
         assertThat(resolve(KeyEvent.VK_ESCAPE, modes = HotKeyModes(interaction = false, picking = true))).isEqualTo(WebAction.StopPick)
     }
@@ -110,5 +144,29 @@ class WebHotKeysTest {
         guard.onKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_Q, none, idle, false)
         guard.onKey(KeyEvent.KEY_RELEASED, KeyEvent.VK_Q, none, idle, false)
         assertThat(guard.onKey(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, none, idle, false).swallow).isFalse()
+    }
+
+    @Test
+    fun `F5 reloads and Ctrl+F5 or Shift+F5 reload without the cache, also while the page edits text`() {
+        assertThat(resolve(KeyEvent.VK_F5)).isEqualTo(WebAction.Reload)
+        assertThat(resolve(KeyEvent.VK_F5, editing = true)).isEqualTo(WebAction.Reload)
+        assertThat(resolve(KeyEvent.VK_F5, InputEvent.CTRL_DOWN_MASK)).isEqualTo(WebAction.HardReload)
+        assertThat(resolve(KeyEvent.VK_F5, shift)).isEqualTo(WebAction.HardReload)
+        assertThat(resolve(KeyEvent.VK_F5, InputEvent.ALT_DOWN_MASK)).isNull()
+        val guard = HotKeyGuard()
+        assertThat(guard.onKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_F5, none, idle, false)).isEqualTo(HotKeyOutcome(WebAction.Reload, true))
+    }
+
+    @Test
+    fun `Delete and Backspace remove selected marks in every tool state, but not with Shift or without a selection`() {
+        val selected = HotKeyModes(marksSelected = true, annotating = true)
+        listOf(KeyEvent.VK_DELETE, KeyEvent.VK_BACK_SPACE).forEach { key ->
+            assertThat(resolve(key, modes = selected)).isEqualTo(WebAction.DeleteMarks)
+            assertThat(resolve(key, modes = selected.copy(annotating = false, commentReady = true))).isEqualTo(WebAction.DeleteMarks)
+            assertThat(resolve(key, shift, selected)).isNull()
+            assertThat(resolve(key, modes = idle)).isNull()
+            assertThat(resolve(key, modes = selected, editing = true)).describedAs("a page text input keeps its Backspace").isNull()
+            assertThat(HotKeyGuard().onKey(KeyEvent.KEY_PRESSED, key, none, selected, false)).isEqualTo(HotKeyOutcome(WebAction.DeleteMarks, true))
+        }
     }
 }

@@ -25,6 +25,7 @@ internal class WebPageEvents(
     private val scope: CoroutineScope,
     private val reportError: (String) -> Unit,
     private val context: WebContextActions,
+    private val annotations: WebAnnotations,
     private val pinActions: WebPinActions = WebPinActions(),
 ) {
     suspend fun onEvent(view: WebView, event: PageEvent) {
@@ -49,14 +50,18 @@ internal class WebPageEvents(
 
     private fun isBlankPage(url: String) = url.isEmpty() || url == BLANK_PAGE
 
-    /** Loads the page's items and pushes pins and options into it; also resolves a pending jump to an item. */
-    suspend fun refreshPage(view: WebView) {
+    /**
+     * Loads the page's items and pushes pins into it; also resolves a pending jump to an item. [newPage] (the page document is new, so it
+     * knows no options or pins yet) also pushes the options and the pins unconditionally; otherwise nothing is sent when nothing changed.
+     */
+    suspend fun refreshPage(view: WebView, newPage: Boolean = false) {
+        if (newPage) annotations.documentChanged(view)
         val key = view.pageKey
         val items = if (key == null) emptyList() else io { service.items(view.projectId, key) }
         if (pageKeyOf(view.host.page.value.url) != key) return
-        view.pageItems = items
-        view.host.runScript(InspectorBridge.setOptions(view.toggles.effective()))
-        pushPins(view)
+        if (items != view.pageItems) view.pageItems = items
+        if (newPage) view.host.runScript(InspectorBridge.setOptions(view.toggles.effective()))
+        pushPins(view, force = newPage)
         view.pendingFocus?.let { id ->
             view.pendingFocus = null
             if (view.pinItems.any { it.id() == id }) view.host.runScript(InspectorBridge.focusAnnotation(id.toString()))
@@ -64,8 +69,13 @@ internal class WebPageEvents(
         }
     }
 
-    /** Sends the pins of the items visible for the current device scope; each keeps its own number. */
-    fun pushPins(view: WebView) = view.host.runScript(InspectorBridge.setAnnotations(view.pinItems.map(WebItem::toPin)))
+    /** Sends the pins of the items visible for the current device scope; each keeps its own number. The page keeps what did not change, and an identical push is not sent at all. */
+    fun pushPins(view: WebView, force: Boolean = false) {
+        val script = InspectorBridge.setAnnotations(view.pinItems.map(WebItem::toPin))
+        if (!force && script == view.lastPins) return
+        view.lastPins = script
+        view.host.runScript(script)
+    }
 
     /** Pick mode is the page's permission to send elements; a pick over typed work asks the user first. */
     fun setToggles(view: WebView, toggles: InspectorToggles) {
@@ -87,8 +97,16 @@ internal class WebPageEvents(
             is InspectorMessage.AnnotationHover -> pinActions.onHover(view, message)
             InspectorMessage.AnnotationLeave -> pinActions.onLeave(view)
             is InspectorMessage.Editing -> view.pageEditing = message.on
+            is InspectorMessage.ShapeAnchored -> annotations.onAnchored(view, message)
+            is InspectorMessage.Selection -> annotations.onSelection(view, message)
+            is InspectorMessage.CaptureBoxes -> annotations.onBoxes(view, message)
+            is InspectorMessage.MarkHit -> annotations.onMarkReply(view, message.reqId, message)
+            is InspectorMessage.MarksIntersect -> annotations.onMarkReply(view, message.reqId, message)
+            is InspectorMessage.MarkBoxes -> annotations.onMarkReply(view, message.reqId, message)
+            is InspectorMessage.SelectionBox -> annotations.onMarkReply(view, message.reqId, message)
             is InspectorMessage.AnnotationClick -> view.visibleItems.firstOrNull { it.id().toString() == message.id }?.let {
                 view.selectedItemId = it.id()
+                annotations.selectItem(view, it)
                 view.panelTab = WebPanelTab.ITEMS
                 pinActions.emphasiseSelection(view)
             }
@@ -117,6 +135,7 @@ internal class WebPageEvents(
         if (key != view.pageKey) {
             if (!view.draftDirty) view.clearDraft()
             view.selectedItemId = null
+            annotations.pageChanged(view)
         }
         context.reset(view)
         view.itemPopover = null
@@ -126,6 +145,6 @@ internal class WebPageEvents(
         view.pageKey = key
         view.hovered = null
         view.pageEditing = false
-        runGuarded(reportError) { refreshPage(view) }
+        runGuarded(reportError) { refreshPage(view, newPage = true) }
     }
 }

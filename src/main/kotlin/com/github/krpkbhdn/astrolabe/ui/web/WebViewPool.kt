@@ -56,6 +56,7 @@ internal class WebViewPool(
     fun close(projectId: Long) {
         views.remove(projectId)?.let { view ->
             view.jobs.forEach(Job::cancel)
+            view.annotations.dispose()
             view.host.close()
         }
     }

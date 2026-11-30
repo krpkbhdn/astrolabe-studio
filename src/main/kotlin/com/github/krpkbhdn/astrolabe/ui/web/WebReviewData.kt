@@ -13,6 +13,8 @@ import com.github.krpkbhdn.astrolabe.web.WebRevision
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 
+private const val RELOAD_MIN_INTERVAL_MILLIS = 250L
+
 private class ProjectData(val revisions: List<WebRevision>, val pages: List<WebPage>, val items: Map<Long, List<WebItem>>)
 
 /** Observable cache of the revisions, pages and items of the watched projects, reloaded off the UI thread whenever the service changes. */
@@ -27,7 +29,7 @@ internal class WebReviewData(
     private val itemsByRevision = mutableStateMapOf<Long, List<WebItem>>()
     private val watchedProjects = ConcurrentHashMap.newKeySet<Long>()
     private val subscription = lazy { service.subscribe(Runnable { reload.request() }) }
-    private val reload = Refresher(scope) {
+    private val reload = Refresher(scope, RELOAD_MIN_INTERVAL_MILLIS) {
         watchedProjects.toList().forEach { projectId ->
             runGuarded(reportError) {
                 val data = io { load(projectId) }

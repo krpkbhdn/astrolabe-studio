@@ -37,7 +37,6 @@ private const val DIVIDER_WIDTH = 17f
 private const val PADDING = 24f
 private const val ADDRESS_WIDTH = 132f
 private const val NAV_WIDTH = 3 * ICON_WIDTH + 3 * GAP
-private const val LOCKED_LABEL_WIDTH = 60f
 private const val DELIVERY_WIDTH = 110f
 private const val OVERLAYS_FULL_WIDTH = DIVIDER_WIDTH + 7 * ICON_WIDTH + 6 * 2f + GAP
 private const val OVERLAYS_COMPACT_WIDTH = DIVIDER_WIDTH + ICON_WIDTH + GAP
@@ -55,8 +54,8 @@ private fun fixedWidth(view: WebView, targetChip: String): Float {
     var device = DIVIDER_WIDTH + CHIP_BASE + d.presetLabel().length * CHAR_WIDTH + GAP
     if (d.scope != null) device += SCOPE_WIDTH
     if (!d.responsive) device += ZOOM_CHIP_WIDTH + ICON_WIDTH + GAP + if (d.preset != null) PRESET_SIZE_WIDTH else CUSTOM_SIZE_WIDTH
-    val pickLock = DIVIDER_WIDTH + 2 * ICON_WIDTH + GAP + if (view.interaction) 0f else LOCKED_LABEL_WIDTH
-    val screenshot = DIVIDER_WIDTH + ICON_WIDTH + GAP + if (view.shooting) CAPTURING_WIDTH else 0f
+    val pickLock = DIVIDER_WIDTH + ICON_WIDTH + GAP
+    val screenshot = if (view.shooting) CAPTURING_WIDTH else 0f
     val target = CHIP_BASE + targetChip.length * CHAR_WIDTH + GAP
     val consoleAndHistory = DIVIDER_WIDTH + 2 * (ICON_WIDTH + GAP)
     return PADDING + NAV_WIDTH + ADDRESS_WIDTH + device + pickLock + screenshot + target + consoleAndHistory + DELIVERY_WIDTH
@@ -66,7 +65,7 @@ private fun fixedWidth(view: WebView, targetChip: String): Float {
 @Composable
 private fun GroupDivider() = VerticalRule(Modifier.padding(horizontal = Spacing.xs).height(dividerHeight))
 
-/** Groups separated by dividers: navigation and address | device and zoom | pick and lock | overlays | screenshot | console. Each switch is pushed into the page through [WebState]. */
+/** Groups separated by dividers: navigation and address | device and zoom | pick | overlays | review target | console. Each switch is pushed into the page through [WebState]. */
 @Composable
 fun WebToolbar(view: WebView, state: WebState, modifier: Modifier = Modifier) {
     val page by view.host.page.collectAsState()
@@ -96,15 +95,9 @@ fun WebToolbar(view: WebView, state: WebState, modifier: Modifier = Modifier) {
                 Icons.MousePointer, { state.perform(view, if (window.keyboardModifiers.isShiftPressed) WebAction.StickyPick else WebAction.TogglePick) },
                 tooltip = "Pick element (I) - Shift+click or Shift+I keeps picking", active = toggles.pick,
             )
-            IconButton(
-                Icons.Hand, { state.perform(view, WebAction.ToggleLock) },
-                tooltip = "Lock page (L) - the page ignores the mouse, the inspector still works", active = !view.interaction,
-            )
-            if (!view.interaction) Label("Locked", color = colors.accent, style = Type.caption)
             GroupDivider()
             WebOverlayMenu(toggles, compact = compactOverlays) { state.setToggles(view, it) }
             GroupDivider()
-            WebScreenshotMenu(view, state, enabled = state.canShoot(view))
             WebReviewTargetMenu(view.projectId, state)
             if (view.shooting) Label("Capturing...", color = colors.accent, style = Type.caption)
             GroupDivider()

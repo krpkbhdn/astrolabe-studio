@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,6 +23,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.github.krpkbhdn.astrolabe.ui.components.AppButton
 import com.github.krpkbhdn.astrolabe.ui.components.ButtonVariant
@@ -46,22 +48,57 @@ fun WebFeedbackPopover(view: WebView, state: WebState) {
     val density = LocalDensity.current
     val cancel = { state.cancelDraft(view); WebContextActions.dismiss(view) }
     val save = { if (view.canSave) { state.saveDraft(view); WebContextActions.dismiss(view) } }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(view.draftGeneration, view.keepEditingTick) { focus.requestFocus() }
+    FeedbackBox(
+        with(density) { DpOffset(menu.canvasOffset.x.toDp(), menu.canvasOffset.y.toDp()) }, target.selector, true, view.comment,
+        if (view.editingItem != null) "Save" else "Add to review", view.canSave && !view.draftSaving, listOf(view.draftGeneration, view.keepEditingTick), cancel, save,
+    )
+}
+
+@Composable
+private fun FeedbackBox(
+    at: DpOffset,
+    title: String,
+    mono: Boolean,
+    comment: TextFieldState,
+    confirm: String,
+    canSave: Boolean,
+    focusKeys: List<Any>,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val x = with(density) { menu.canvasOffset.x.toDp() }.coerceIn(0.dp, (maxWidth - popoverWidth).coerceAtLeast(0.dp))
-        val y = with(density) { menu.canvasOffset.y.toDp() }.coerceIn(0.dp, (maxHeight - popoverHeight).coerceAtLeast(0.dp))
-        Column(
-            Modifier.offset(x, y).width(popoverWidth).card(RoundedCornerShape(Radius.md), colors.surfaceRaised).padding(Spacing.md)
-                .onKeyEvent { if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) { cancel(); true } else false },
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-        ) {
-            Label(target.selector, Modifier.fillMaxWidth(), color = colors.textTertiary, style = Type.monoSmall, tooltipWhenTruncated = true)
-            VoiceTextArea(view.comment, Modifier.fillMaxWidth(), placeholder = "What should change here?", focusRequester = focus, minLines = 2, maxLines = 5, onSubmit = save)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.End)) {
-                AppButton("Cancel", cancel, variant = ButtonVariant.GHOST, compact = true)
-                AppButton(if (view.editingItem != null) "Save" else "Add to review", save, variant = ButtonVariant.PRIMARY, enabled = view.canSave && !view.draftSaving, compact = true)
-            }
+        val x = at.x.coerceIn(0.dp, (maxWidth - popoverWidth).coerceAtLeast(0.dp))
+        val y = at.y.coerceIn(0.dp, (maxHeight - popoverHeight).coerceAtLeast(0.dp))
+        FeedbackCard(title, mono, comment, confirm, canSave, focusKeys, onCancel, onSave, Modifier.offset(x, y))
+    }
+}
+
+/** The comment card itself, placed by the caller: the right-click draft and the page selection share it. */
+@Composable
+internal fun FeedbackCard(
+    title: String,
+    mono: Boolean,
+    comment: TextFieldState,
+    confirm: String,
+    canSave: Boolean,
+    focusKeys: List<Any>,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val save = { if (canSave) onSave() }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focusKeys) { focus.requestFocus() }
+    Column(
+        modifier.width(popoverWidth).card(RoundedCornerShape(Radius.md), colors.surfaceRaised).padding(Spacing.md)
+            .onKeyEvent { if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) { onCancel(); true } else false },
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        Label(title, Modifier.fillMaxWidth(), color = colors.textTertiary, style = if (mono) Type.monoSmall else Type.caption, tooltipWhenTruncated = true)
+        VoiceTextArea(comment, Modifier.fillMaxWidth(), placeholder = "What should change here?", focusRequester = focus, minLines = 2, maxLines = 5, onSubmit = save)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.End)) {
+            AppButton("Cancel", onCancel, variant = ButtonVariant.GHOST, compact = true)
+            AppButton(confirm, save, variant = ButtonVariant.PRIMARY, enabled = canSave, compact = true)
         }
     }
 }

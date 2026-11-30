@@ -13,6 +13,7 @@ fun WebPageOverlay(view: WebView, state: WebState, viewport: PageViewport, modif
     SideEffect { view.layout = viewport }
     CompositionLocalProvider(LocalWebState provides state) {
         Box(modifier.fillMaxSize()) {
+            WebAnnotationOverlay(view.annotations, viewport)
             WebContextMenu(view, state)
             WebFeedbackPopover(view, state)
             WebItemPopover(view, viewport)

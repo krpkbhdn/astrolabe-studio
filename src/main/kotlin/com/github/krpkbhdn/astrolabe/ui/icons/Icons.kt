@@ -124,4 +124,9 @@ object Icons {
     val ZoomOut = lucide("zoom-out")
     val Send = lucide("send")
     val Maximize = lucide("maximize")
+    val Lock = lucide("lock")
+    val LockOpen = lucide("lock-open")
+    val ArrowUpRight = lucide("move-up-right")
+    val Target = lucide("target")
+    val SquareDashed = lucide("square-dashed")
 }

@@ -79,8 +79,15 @@ class WebView(val projectId: Long, val host: WebPageHost) {
     var stickyPick by mutableStateOf(false)
     /** A screenshot is being taken; the screenshot actions wait for it. */
     var shooting by mutableStateOf(false)
+    /** An annotated screenshot is being taken (at a send): manual captures wait, but input stays live. */
+    var annotationShot by mutableStateOf(false)
     /** The region-select overlay is up over the canvas. */
     var regionSelecting by mutableStateOf(false)
+    /** Drawing tools, the unsaved drawing and the page selection. */
+    val annotations = AnnotationState()
+
+    /** The last pins script pushed to the page; an identical push is skipped (not observable). */
+    @Volatile internal var lastPins: String? = null
 
     /** The page scroll read when the region overlay opened; the selected region is relative to it. Null until read. */
     @Volatile var regionScroll: PageScroll? = null
@@ -134,10 +141,13 @@ class WebView(val projectId: Long, val host: WebPageHost) {
     var history by mutableStateOf(HistoryModes())
     var cycleOpen by mutableStateOf(false)
 
-    fun hotKeyModes() = HotKeyModes(interaction, toggles.pick, contextMenu != null || unsavedAction != null, regionSelecting)
+    fun hotKeyModes() = HotKeyModes(
+        interaction, toggles.pick, contextMenu != null || unsavedAction != null || annotations.commentOpen, regionSelecting,
+        annotating = annotations.active, commentReady = annotations.commentReady, marksSelected = annotations.marks.isNotEmpty(),
+    )
 
     /** Not while another element of the screen has focus, a menu, popover or the region overlay is up, or a Swing text component holds it. */
-    fun canGrabCanvasFocus() = !screenFocused && contextMenu == null && unsavedAction == null && itemPopover == null && !regionSelecting &&
+    fun canGrabCanvasFocus() = !screenFocused && contextMenu == null && unsavedAction == null && itemPopover == null && !regionSelecting && !annotations.commentOpen &&
         java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner !is javax.swing.text.JTextComponent
 
     /** The middle of the page layout in canvas px, where a popover goes when nothing better is known. */

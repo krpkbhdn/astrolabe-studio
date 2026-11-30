@@ -32,6 +32,8 @@ internal class WebDelivery(
     private val scope: CoroutineScope,
     private val reportError: (String) -> Unit,
     private val teamOptions: (projectId: Long) -> TeamOptions = { TeamOptions.NONE },
+    /** Settles what the page still owes the revision (comments, annotated screenshots) before the feedback is read. */
+    private val flush: suspend (projectId: Long) -> Unit = {},
 ) {
     private val targets = mutableStateMapOf<Long, WebSendTarget>()
     private var sending by mutableStateOf(emptySet<Long>())
@@ -89,6 +91,7 @@ internal class WebDelivery(
             offerTargets(revision)
             return
         }
+        flush(revision.projectId())
         val feedback = io { service.prepareFeedback(revision.id()) }
         if (astrolabeSessionId != null) {
             io { service.bindSession(revision.id(), astrolabeSessionId) }

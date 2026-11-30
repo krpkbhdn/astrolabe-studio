@@ -31,7 +31,10 @@ internal class WebScreenshots(
     private val clock: Clock,
 ) {
     /** A blank tab has nothing to photograph, and a capture already running must finish first. */
-    fun canShoot(view: WebView): Boolean = !view.shooting && view.host.page.value.url.let { it.isNotBlank() && !it.startsWith("about:") }
+    fun canShoot(view: WebView): Boolean = !view.annotationShot && photographable(view)
+
+    /** [canShoot] without the background annotated shot, which serializes itself and only has to wait for a manual capture. */
+    fun photographable(view: WebView): Boolean = !view.shooting && view.host.page.value.url.let { it.isNotBlank() && !it.startsWith("about:") }
 
     /** [canShoot], and a page that is still loading is refused with a notice, since its layout is not final. */
     fun canStart(view: WebView): Boolean {
