@@ -6,6 +6,9 @@ import androidx.compose.ui.geometry.Size
 
 /** Where the comment chip goes in the canvas (all values in the same unit, canvas pixels). Pure. */
 internal object ChipPlacement {
+    /** Whether the chip is shown at all: only while any part of [mark] is on the canvas. */
+    fun visible(mark: Rect, canvas: Size): Boolean = mark.overlaps(Rect(0f, 0f, canvas.width, canvas.height))
+
     /**
      * The chip's top-left next to [mark]: just below it and left-aligned, else just above it, else beside it, else inside the mark's visible
      * part (a mark as big as the canvas); always inside the canvas and clear of [keepOut] (the palette) whenever the canvas has room for
@@ -13,7 +16,7 @@ internal object ChipPlacement {
      */
     fun place(mark: Rect, canvas: Size, chip: Size, keepOut: Rect?, gap: Float): Offset? {
         val area = Rect(0f, 0f, canvas.width, canvas.height)
-        if (!mark.overlaps(area)) return null
+        if (!visible(mark, canvas)) return null
         val maxX = (canvas.width - chip.width).coerceAtLeast(0f)
         val maxY = (canvas.height - chip.height).coerceAtLeast(0f)
         val x = mark.left.coerceIn(0f, maxX)

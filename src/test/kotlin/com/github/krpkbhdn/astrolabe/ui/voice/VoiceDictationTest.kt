@@ -116,6 +116,15 @@ class VoiceDictationTest {
     }
 
     @Test
+    fun `a hold begun elsewhere whose space was already released before focus never starts`() {
+        dictation.holdStarted(100, spaceStillDown = false)
+        loop.advance(600)
+
+        assertThat(dictation.active).isFalse()
+        assertThat(listeners).isEmpty()
+    }
+
+    @Test
     fun `remaining hold time never goes below zero`() {
         assertThat(remainingHoldMillis(0)).isEqualTo(350L)
         assertThat(remainingHoldMillis(1000)).isZero()

@@ -121,22 +121,26 @@ class VoiceDictation internal constructor(
             }
             modified || !usable() -> false
             else -> {
-                spaceDown = true
-                armed = true
-                holdTextLength = state.text.length - state.selection.length
-                pending = scope.launch { delay(HOLD_THRESHOLD_MILLIS); activate() }
+                arm(HOLD_THRESHOLD_MILLIS)
                 false
             }
         }
     }
 
-    /** Starts a hold whose Space key-down went to another element (a compact box) [elapsedMillis] ago; its release reaches this field as usual. */
-    fun holdStarted(elapsedMillis: Long) {
-        if (spaceDown || holdConsumed || run != null || !usable()) return
+    /**
+     * Starts a hold whose Space key-down went to another element (a compact box) [elapsedMillis] ago; its release reaches this field as usual.
+     * A Space that is already up ([spaceStillDown] false: a tap that ended before this field had focus) starts nothing.
+     */
+    fun holdStarted(elapsedMillis: Long, spaceStillDown: Boolean = true) {
+        if (!spaceStillDown || spaceDown || holdConsumed || run != null || !usable()) return
+        arm(remainingHoldMillis(elapsedMillis))
+    }
+
+    private fun arm(delayMillis: Long) {
         spaceDown = true
         armed = true
         holdTextLength = state.text.length - state.selection.length
-        pending = scope.launch { delay(remainingHoldMillis(elapsedMillis)); activate() }
+        pending = scope.launch { delay(delayMillis); activate() }
     }
 
     private fun onSpaceUp(): Boolean {

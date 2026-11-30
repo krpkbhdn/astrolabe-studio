@@ -48,28 +48,14 @@ fun WebFeedbackPopover(view: WebView, state: WebState) {
     val density = LocalDensity.current
     val cancel = { state.cancelDraft(view); WebContextActions.dismiss(view) }
     val save = { if (view.canSave) { state.saveDraft(view); WebContextActions.dismiss(view) } }
-    FeedbackBox(
-        with(density) { DpOffset(menu.canvasOffset.x.toDp(), menu.canvasOffset.y.toDp()) }, target.selector, true, view.comment,
-        if (view.editingItem != null) "Save" else "Add to review", view.canSave && !view.draftSaving, listOf(view.draftGeneration, view.keepEditingTick), cancel, save,
-    )
-}
-
-@Composable
-private fun FeedbackBox(
-    at: DpOffset,
-    title: String,
-    mono: Boolean,
-    comment: TextFieldState,
-    confirm: String,
-    canSave: Boolean,
-    focusKeys: List<Any>,
-    onCancel: () -> Unit,
-    onSave: () -> Unit,
-) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val at = with(density) { DpOffset(menu.canvasOffset.x.toDp(), menu.canvasOffset.y.toDp()) }
         val x = at.x.coerceIn(0.dp, (maxWidth - popoverWidth).coerceAtLeast(0.dp))
         val y = at.y.coerceIn(0.dp, (maxHeight - popoverHeight).coerceAtLeast(0.dp))
-        FeedbackCard(title, mono, comment, confirm, canSave, focusKeys, onCancel, onSave, Modifier.offset(x, y))
+        FeedbackCard(
+            target.selector, true, view.comment, if (view.editingItem != null) "Save" else "Add to review", view.canSave && !view.draftSaving,
+            listOf(view.draftGeneration, view.keepEditingTick), cancel, save, Modifier.offset(x, y),
+        )
     }
 }
 

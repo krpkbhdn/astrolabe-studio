@@ -1,14 +1,12 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -44,7 +42,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import java.awt.AWTEvent
+import java.awt.Toolkit
+import java.awt.event.AWTEventListener
 import com.github.krpkbhdn.astrolabe.ui.components.Label
+import com.github.krpkbhdn.astrolabe.ui.components.card
 import com.github.krpkbhdn.astrolabe.ui.theme.Radius
 import com.github.krpkbhdn.astrolabe.ui.theme.Spacing
 import com.github.krpkbhdn.astrolabe.ui.theme.Type
@@ -53,14 +55,13 @@ import com.github.krpkbhdn.astrolabe.ui.voice.LocalVoice
 import com.github.krpkbhdn.astrolabe.ui.voice.VoiceTextArea
 
 private val INPUT_WIDTH = 320.dp
-private val CHIP_SHADOW = 4.dp
 private const val AUTOSAVE_MILLIS = 800L
 private val CHIP_GAP = 6.dp
 
 /**
  * The comment of the selected mark or of the page selection: a one-line hint that grows in place into a small input on the first typing
  * key. It sits next to the box it comments on ([ChipPlacement]: below it, else above, beside it, else on its visible part; clamped into
- * the canvas, clear of the palette at [paletteBounds]) and follows it on scroll and resize; it hides only while that box is out of view. Mount it over the whole canvas.
+ * the canvas, clear of the palette at [paletteBounds]) and follows it on scroll and resize; it leaves the composition while that box is out of view. Mount it over the whole canvas.
  */
 @Composable
 internal fun WebAnnotationChip(view: WebView, state: WebState, viewport: PageViewport, paletteBounds: Rect?, modifier: Modifier = Modifier) {
@@ -69,31 +70,36 @@ internal fun WebAnnotationChip(view: WebView, state: WebState, viewport: PageVie
     if (chip == ChipState.Hidden) return
     val density = LocalDensity.current.density
     val gap = with(LocalDensity.current) { CHIP_GAP.toPx() }
-    Box(
-        modifier.layout { measurable, constraints ->
-            val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-            val canvas = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-            val size = Size(placeable.width.toFloat(), placeable.height.toFloat())
-            // read in the layout phase: a scroll moves the chip without recomposing anything
-            val at = a.chipBox?.let { ChipPlacement.place(markRectPx(it, viewport, density), canvas, size, paletteBounds, gap) }
-            layout(constraints.maxWidth, constraints.maxHeight) { if (at != null) placeable.place(IntOffset(at.x.toInt(), at.y.toInt())) }
-        },
-    ) {
-        // a chip that is not laid out yet (its box has not arrived, or it is scrolled out) cannot take focus; it asks again once placed
-        val placed by remember { derivedStateOf { a.chipBox != null } }
-        if (chip == ChipState.Input(null) || chip is ChipState.Card) SelectionPopover(view, state, chip, placed) else ChipBody(view, state, chip, placed)
+    BoxWithConstraints(modifier) {
+        val canvas = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        // a chip whose box is off the canvas leaves the composition: an unlaid-out field must not keep focus or autosave
+        val visible by remember(viewport, canvas) { derivedStateOf { a.chipBox?.let { ChipPlacement.visible(markRectPx(it, viewport, density), canvas) } == true } }
+        if (chip !is ChipState.Hint) EndChipOnDispose(view, state, chip)
+        if (visible) Box(
+            Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val size = Size(placeable.width.toFloat(), placeable.height.toFloat())
+                // read in the layout phase: a scroll moves the chip without recomposing anything
+                val at = a.chipBox?.let { ChipPlacement.place(markRectPx(it, viewport, density), canvas, size, paletteBounds, gap) }
+                layout(constraints.maxWidth, constraints.maxHeight) { if (at != null) placeable.place(IntOffset(at.x.toInt(), at.y.toInt())) }
+            },
+        ) {
+            if (chip == ChipState.Input(null) || chip is ChipState.Card) SelectionPopover(view, state, chip) else ChipBody(view, state, chip)
+        }
     }
 }
 
+/** Swallows every pointer event over the element, so a click on it never reaches the canvas below. */
+internal fun Modifier.absorbPointer(): Modifier = pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+
 /** The page selection's comment: the same card as ordinary element feedback; Ctrl+Enter or Save writes it, Esc or Cancel drops it and the selection. */
 @Composable
-private fun SelectionPopover(view: WebView, state: WebState, chip: ChipState, placed: Boolean) {
+private fun SelectionPopover(view: WebView, state: WebState, chip: ChipState) {
     val a = view.annotations
-    EndChipOnDispose(view, state, chip)
     val count = if (chip is ChipState.Card) view.pageItems.firstOrNull { it.id() == chip.itemId }?.targets()?.size ?: 1 else a.selectionCount
-    Box(Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
+    Box(Modifier.absorbPointer()) {
         FeedbackCard(
-            if (count == 1) "1 element" else "$count elements", false, a.commentText, if (chip is ChipState.Card) "Save" else "Add to review", !a.saving, listOf(placed),
+            if (count == 1) "1 element" else "$count elements", false, a.commentText, if (chip is ChipState.Card) "Save" else "Add to review", !a.saving, emptyList(),
             { state.escapeChip(view) }, { state.submitChip(view) },
         )
     }
@@ -105,25 +111,29 @@ private fun markRectPx(box: com.github.krpkbhdn.astrolabe.ui.web.Rect, viewport:
 }
 
 @Composable
-private fun ChipBody(view: WebView, state: WebState, chip: ChipState, placed: Boolean) {
+private fun ChipBody(view: WebView, state: WebState, chip: ChipState) {
     // a Space held down while the hint had focus keeps counting from its key-down once the input exists
     var holdAt by remember { mutableStateOf<Long?>(null) }
+    var spaceDown by remember { mutableStateOf(false) }
+    // the key-up may land between the hint and the input, where no element sees it
+    DisposableEffect(Unit) {
+        val listener = AWTEventListener { if (it is java.awt.event.KeyEvent && it.id == java.awt.event.KeyEvent.KEY_RELEASED && it.keyCode == java.awt.event.KeyEvent.VK_SPACE) spaceDown = false }
+        Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.KEY_EVENT_MASK)
+        onDispose { Toolkit.getDefaultToolkit().removeAWTEventListener(listener) }
+    }
     LaunchedEffect(chip is ChipState.Hint) { if (chip is ChipState.Hint) holdAt = null }
     val shape = RoundedCornerShape(Radius.md)   // the app's input radius: the compact hint and the field share it, never a pill
-    // the hint draws its own 1 dp border; the input is one AppTextArea, whose border is the chip's only one
-    val frame = if (chip is ChipState.Hint) Modifier.border(1.dp, colors.borderStrong, shape) else Modifier
     Box(
-        Modifier.shadow(CHIP_SHADOW, shape).background(colors.surfaceRaised, shape).then(frame)
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+        Modifier.card(shape, colors.surfaceRaised, raised = true).absorbPointer()
             // one even inset for the hint and the input (with its dictation row), so nothing touches the chip's edge
             .padding(if (chip is ChipState.Hint) PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm) else PaddingValues(Spacing.sm)),
     ) {
-        if (chip is ChipState.Hint) Hint(view, state, placed) { holdAt = it } else Input(view, state, chip, holdAt, placed)
+        if (chip is ChipState.Hint) Hint(view, state) { holdAt = it; spaceDown = true } else Input(view, state, holdAt) { spaceDown }
     }
 }
 
 @Composable
-private fun Hint(view: WebView, state: WebState, placed: Boolean, onHold: (Long) -> Unit) {
+private fun Hint(view: WebView, state: WebState, onHold: (Long) -> Unit) {
     val hint = view.annotations.chip as? ChipState.Hint
     if (hint != null && !hint.fresh) {   // an existing mark: no focus and no key handling, so tool keys and Q reach the canvas
         val hasComment = view.pageItems.firstOrNull { it.id() == hint.itemId }?.comment()?.isNotBlank() == true
@@ -131,7 +141,7 @@ private fun Hint(view: WebView, state: WebState, placed: Boolean, onHold: (Long)
         return
     }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(placed) { if (placed) focus.requestFocus() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     val usable = LocalVoice.current?.dictationUsable == true
     Label(
         AnnotationCommentMode.hint(usable),
@@ -159,11 +169,10 @@ private fun EndChipOnDispose(view: WebView, state: WebState, chip: ChipState) {
 }
 
 @Composable
-private fun Input(view: WebView, state: WebState, chip: ChipState, holdAt: Long?, placed: Boolean) {
+private fun Input(view: WebView, state: WebState, holdAt: Long?, spaceStillDown: () -> Boolean) {
     val focus = remember { FocusRequester() }
     var hadFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(placed) { if (placed) focus.requestFocus() }
-    EndChipOnDispose(view, state, chip)
+    LaunchedEffect(Unit) { focus.requestFocus() }
     // typing is written to the item after a quiet moment; Enter, a new gesture or focus loss write at once
     LaunchedEffect(view) {
         snapshotFlow { view.annotations.commentText.text.toString() }.collectLatest {
@@ -186,7 +195,7 @@ private fun Input(view: WebView, state: WebState, chip: ChipState, holdAt: Long?
         VoiceTextArea(
             view.annotations.commentText, Modifier.width(INPUT_WIDTH),
             placeholder = if (view.annotations.chip == ChipState.Input(null)) "What should change here?" else "Comment",
-            focusRequester = focus, minLines = 1, maxLines = 3, onSubmit = { state.submitChip(view) }, holdStartedAtNanos = holdAt,
+            focusRequester = focus, minLines = 1, maxLines = 3, onSubmit = { state.submitChip(view) }, holdStartedAtNanos = holdAt, spaceStillDown = spaceStillDown,
         )
     }
 }

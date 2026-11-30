@@ -42,6 +42,14 @@ class WebAnnotationChipPlacementTest {
     }
 
     @Test
+    fun visibleOnlyWhileAnyPartOfTheMarkIsOnTheCanvas() {
+        assertThat(ChipPlacement.visible(Rect(100f, 100f, 300f, 200f), canvas)).isTrue()
+        assertThat(ChipPlacement.visible(Rect(790f, 590f, 900f, 700f), canvas)).isTrue()
+        assertThat(ChipPlacement.visible(Rect(100f, -300f, 300f, -10f), canvas)).isFalse()
+        assertThat(ChipPlacement.visible(Rect(900f, 100f, 1000f, 200f), canvas)).isFalse()
+    }
+
+    @Test
     fun goesBesideAMarkThatFillsTheHeight() {
         val mark = Rect(300f, 0f, 400f, 600f)
         assertThat(Rect(place(mark)!!, chip).overlaps(mark)).isFalse()

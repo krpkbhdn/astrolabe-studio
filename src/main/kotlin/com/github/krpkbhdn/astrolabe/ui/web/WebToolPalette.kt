@@ -13,9 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.github.krpkbhdn.astrolabe.ui.components.AnchoredPopup
@@ -24,15 +21,14 @@ import com.github.krpkbhdn.astrolabe.ui.components.IconButton
 import com.github.krpkbhdn.astrolabe.ui.components.MenuColumn
 import com.github.krpkbhdn.astrolabe.ui.components.MenuEntry
 import com.github.krpkbhdn.astrolabe.ui.components.VerticalRule
+import com.github.krpkbhdn.astrolabe.ui.components.card
 import com.github.krpkbhdn.astrolabe.ui.components.menuSize
 import com.github.krpkbhdn.astrolabe.ui.icons.Icons
 import com.github.krpkbhdn.astrolabe.ui.theme.Radius
 import com.github.krpkbhdn.astrolabe.ui.theme.Spacing
 import com.github.krpkbhdn.astrolabe.ui.theme.colors
 
-private val paletteElevation = 6.dp
 private val dividerHeight = 18.dp
-private const val SURFACE_ALPHA = 0.94f
 
 /** Mounted by the caller with `Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)`; the screenshot entries come from [screenshotEntries]. */
 @Composable
@@ -49,10 +45,7 @@ fun WebToolPalette(
     enabled: Boolean = true,
 ) {
     val shape = RoundedCornerShape(Radius.md)   // a rounded rectangle like the other floating panels; the buttons inside round one step less (concentric with the padding)
-    Box(
-        modifier.shadow(paletteElevation, shape).background(colors.surfaceRaised.copy(alpha = SURFACE_ALPHA), shape)
-            .border(1.dp, colors.borderStrong, shape),
-    ) {
+    Box(modifier.card(shape, colors.surfaceRaised, raised = true)) {
         Row(
             Modifier.padding(Spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
