@@ -68,6 +68,8 @@ var CSS_TEXT =
   '.pin.lost{border-style:dashed;opacity:.65}' +
   '.tip{position:fixed;display:none;pointer-events:none;background:#1f2937;color:#fff;padding:2px 6px;' +
   'border-radius:3px;font:11px/16px ui-monospace,Consolas,monospace;white-space:nowrap;max-width:60vw;overflow:hidden}' +
+  '.ctip{position:fixed;display:none;pointer-events:none;background:#1f2937;color:#fff;padding:6px 8px;border-radius:6px;' +
+  'font:12px/16px system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;max-width:280px;box-shadow:0 2px 8px rgba(0,0,0,.4)}' +
   '.flash{position:fixed;pointer-events:none;outline:3px solid #f43f5e;background:rgba(244,63,94,.2);animation:f 1.2s ease-out forwards}' +
   '@keyframes f{0%{opacity:1}100%{opacity:0}}';
 try {
