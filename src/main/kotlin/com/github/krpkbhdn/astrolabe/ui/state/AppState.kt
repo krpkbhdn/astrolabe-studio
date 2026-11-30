@@ -358,7 +358,6 @@ class AppState(
     private fun routeOf(projectId: Long): Route = navigator.routeOf(projectId)
 
     fun select(projectId: Long, tab: ProjectTab) {
-        if (tab == ProjectTab.Web && projects.find(projectId)?.group == true) return
         views[projectId] = viewOf(projectId).select(tab)
     }
 

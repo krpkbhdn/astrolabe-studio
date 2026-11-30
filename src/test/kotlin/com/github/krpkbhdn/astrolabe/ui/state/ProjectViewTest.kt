@@ -28,11 +28,11 @@ class ProjectViewTest {
     }
 
     @Test
-    fun `tabs and cycling skip the web tab when it is disabled`() {
+    fun `tabs and cycling include the web tab`() {
         val view = ProjectView().select(ProjectTab.Review)
 
-        assertThat(view.tabs(withWeb = false)).doesNotContain(ProjectTab.Web).contains(ProjectTab.Review, ProjectTab.Activity)
-        assertThat(view.cycle(1, withWeb = false).selected).isEqualTo(ProjectTab.Activity)
+        assertThat(view.tabs()).contains(ProjectTab.Review, ProjectTab.Web, ProjectTab.Activity)
+        assertThat(view.cycle(1).selected).isEqualTo(ProjectTab.Web)
     }
 
     @Test

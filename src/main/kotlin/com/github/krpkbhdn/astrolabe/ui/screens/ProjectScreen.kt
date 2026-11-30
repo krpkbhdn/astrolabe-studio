@@ -248,11 +248,11 @@ private fun tabSpecs(state: AppState, view: ProjectView, project: Project): List
     val shells = view.openShells.map { id -> TabSpec(ProjectTab.Shell(id), state.shells.labelOf(id), null, Icons.SquareTerminal, closable = true) }
     val git = if (project.group) TabSpec(ProjectTab.Git, "Members", null, Icons.FolderTree, closable = false)
     else TabSpec(ProjectTab.Git, "Git", null, Icons.Branch, closable = false)
-    val run = TabSpec(ProjectTab.Run, "Run", null, Icons.Play, closable = false).takeIf { !project.group }
+    val run = TabSpec(ProjectTab.Run, "Run", null, Icons.Play, closable = false)
     val pending = state.reviews.pendingCount(project.id)
-    val review = TabSpec(ProjectTab.Review, "Review", null, Icons.Eye, closable = false, badge = pending.takeIf { it > 0 }?.toString()).takeIf { !project.group }
+    val review = TabSpec(ProjectTab.Review, "Review", null, Icons.Eye, closable = false, badge = pending.takeIf { it > 0 }?.toString())
     val webPending = state.web.pendingCount(project.id)
-    val web = TabSpec(ProjectTab.Web, "Web", null, Icons.Globe, closable = false, badge = webPending.takeIf { it > 0 }?.toString()).takeIf { !project.group }
+    val web = TabSpec(ProjectTab.Web, "Web", null, Icons.Globe, closable = false, badge = webPending.takeIf { it > 0 }?.toString())
     return sessions + shells + listOfNotNull(git, run, review, web, TabSpec(ProjectTab.Activity, "Activity", null, Icons.Activity, closable = false))
 }
 

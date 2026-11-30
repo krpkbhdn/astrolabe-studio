@@ -145,7 +145,7 @@ class AppStateTest {
     }
 
     @Test
-    fun `the palette offers show-review in a project only`() {
+    fun `the palette offers show-review in a project and a group`() {
         fun ids() = paletteItems(state, false).map { it.id }
         val project = state.projects.all.first { !it.group }.id
         val group = state.projects.all.first { it.group }.id
@@ -157,11 +157,11 @@ class AppStateTest {
         assertThat(state.viewOf(project).selected).isEqualTo(ProjectTab.Review)
 
         state.navigate(Route.Project(group))
-        assertThat(ids()).doesNotContain("show-review")
+        assertThat(ids()).contains("show-review")
     }
 
     @Test
-    fun `the palette offers show-web-review in a project only`() {
+    fun `the palette offers show-web-review in a project and a group`() {
         fun ids() = paletteItems(state, false).map { it.id }
         val project = state.projects.all.first { !it.group }.id
         val group = state.projects.all.first { it.group }.id
@@ -172,6 +172,6 @@ class AppStateTest {
         assertThat(state.viewOf(project).selected).isEqualTo(ProjectTab.Web)
 
         state.navigate(Route.Project(group))
-        assertThat(ids()).doesNotContain("show-web-review")
+        assertThat(ids()).contains("show-web-review")
     }
 }

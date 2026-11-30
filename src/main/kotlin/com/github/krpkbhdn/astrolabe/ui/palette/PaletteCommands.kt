@@ -107,8 +107,17 @@ private fun projectActions(state: AppState): List<PaletteItem> {
     val route = state.route as? Route.Project ?: return emptyList()
     val project = state.projects.all.firstOrNull { it.id == route.id } ?: return emptyList()
     val here = "in ${project.name}"
-    return launchActions(state, project, here) + if (project.group) groupActions(state, project, here) else projectOnlyActions(state, project, here)
+    return launchActions(state, project, here) + runReviewWebActions(state, project, here) +
+        if (project.group) groupActions(state, project, here) else projectOnlyActions(state, project, here)
 }
+
+private fun runReviewWebActions(state: AppState, project: Project, here: String) = listOfNotNull(
+    state.runs.selectedOf(project.id)?.let { runItem(state, it, here) },
+    state.runs.selectedOf(project.id)?.takeIf { it.running }?.let { entry -> PaletteItem("stop-run", "Stop ${entry.name}", PaletteGroup.ACTIONS, here, Icons.Stop) { state.runs.stop(entry.id) } },
+    PaletteItem("show-run", "Show run console", PaletteGroup.ACTIONS, here, Icons.SquareTerminal) { state.select(project.id, ProjectTab.Run) },
+    PaletteItem("show-review", "Show review", PaletteGroup.ACTIONS, here, Icons.Eye, shortcut = AppShortcut.REVIEW_TAB) { state.select(project.id, ProjectTab.Review) },
+    PaletteItem("show-web-review", "Show web review", PaletteGroup.ACTIONS, here, Icons.Globe, shortcut = AppShortcut.WEB_TAB) { state.select(project.id, ProjectTab.Web) },
+)
 
 private fun launchActions(state: AppState, project: Project, here: String) = listOf(
     PaletteItem("launch", "Launch Claude", PaletteGroup.ACTIONS, here, Icons.Play, shortcut = AppShortcut.NEW_SESSION) { state.sessions.launch(project.id, LaunchMode.NEW) },
@@ -132,11 +141,6 @@ private fun projectOnlyActions(state: AppState, project: Project, here: String):
         PaletteItem("add-ide", "Add IDE...", PaletteGroup.ACTIONS, here, Icons.Code) { state.environment.ideDialogOpen = true },
         PaletteItem("project-settings", "Project settings", PaletteGroup.ACTIONS, "$here: model, languages, plugins, MCP servers, skills", Icons.Settings, shortcut = AppShortcut.PROJECT_SETTINGS) { state.extensions.openProjectSettings(project) },
         PaletteItem("set-up-languages", "Set up languages", PaletteGroup.ACTIONS, here, Icons.Code) { state.extensions.openProjectSettings(project, ProjectSettingsSection.LANGUAGES) },
-        state.runs.selectedOf(project.id)?.let { runItem(state, it, here) },
-        state.runs.selectedOf(project.id)?.takeIf { it.running }?.let { entry -> PaletteItem("stop-run", "Stop ${entry.name}", PaletteGroup.ACTIONS, here, Icons.Stop) { state.runs.stop(entry.id) } },
-        PaletteItem("show-run", "Show run console", PaletteGroup.ACTIONS, here, Icons.SquareTerminal) { state.select(project.id, ProjectTab.Run) },
-        PaletteItem("show-review", "Show review", PaletteGroup.ACTIONS, here, Icons.Eye, shortcut = AppShortcut.REVIEW_TAB) { state.select(project.id, ProjectTab.Review) },
-        PaletteItem("show-web-review", "Show web review", PaletteGroup.ACTIONS, here, Icons.Globe, shortcut = AppShortcut.WEB_TAB) { state.select(project.id, ProjectTab.Web) },
         PaletteItem("show-activity", "Show activity", PaletteGroup.ACTIONS, here, Icons.Activity, shortcut = AppShortcut.ACTIVITY_TAB) { state.select(project.id, ProjectTab.Activity) },
         PaletteItem("toggle-agents", "Toggle agents panel", PaletteGroup.ACTIONS, here, Icons.PanelRightClose, shortcut = AppShortcut.TOGGLE_AGENTS, run = state.prefs::toggleAgents),
         *contextActions(state, project, here).toTypedArray(),
