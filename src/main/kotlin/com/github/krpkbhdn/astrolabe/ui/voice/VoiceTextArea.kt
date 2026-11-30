@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -25,10 +26,16 @@ fun VoiceTextArea(
     minLines: Int = DEFAULT_MIN_LINES,
     maxLines: Int = DEFAULT_MAX_LINES,
     onSubmit: () -> Unit = {},
+    holdStartedAtNanos: Long? = null,
 ) {
     val voice = LocalVoice.current
-    DictationArea(state, rememberVoiceDictation(state, voice), voice?.dictationUsable == true, modifier, placeholder, focusRequester, minLines, maxLines, onSubmit)
+    val dictation = rememberVoiceDictation(state, voice)
+    // a Space held down before this field existed (compact comment box) keeps counting from its original key-down
+    LaunchedEffect(dictation) { if (holdStartedAtNanos != null) dictation?.holdStarted((System.nanoTime() - holdStartedAtNanos) / NANOS_PER_MILLI) }
+    DictationArea(state, dictation, voice?.dictationUsable == true, modifier, placeholder, focusRequester, minLines, maxLines, onSubmit)
 }
+
+private const val NANOS_PER_MILLI = 1_000_000L
 
 @Composable
 internal fun DictationArea(
