@@ -1,6 +1,8 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
+import com.github.krpkbhdn.astrolabe.web.WebItem
 import com.github.krpkbhdn.astrolabe.web.WebItemKind
+import com.github.krpkbhdn.astrolabe.web.WebItemStatus
 import com.github.krpkbhdn.astrolabe.web.ElementAnchor
 import com.github.krpkbhdn.astrolabe.web.WebShape
 import java.awt.event.InputEvent
@@ -64,41 +66,21 @@ class WebAnnotationLogicTest {
         assertThat(ChipLifecycle.typed(ChipState.Hidden)).isEqualTo(ChipState.Hidden)
     }
 
+    private fun saved(kind: WebItemKind, shot: String?, status: WebItemStatus = WebItemStatus.OPEN) =
+        WebItem(1, 1, 1, 1, null, "", emptyList(), status, shot, null, kind, emptyList(), emptyList())
+
     @Test
-    fun aChangedItemIsTakenOnceAndThenNothingIsPending() {
-        val t = ShotTracker()
-        t.mark(1)
-        t.mark(2)
-        t.mark(1)
-        assertThat(t.take()).containsExactly(1L, 2L)
-        assertThat(t.take()).isEmpty()
+    fun aSendWithAShotlessOpenMarkGetsTheNoticeOnlyWhenShotsAreOn() {
+        val shotless = listOf(saved(WebItemKind.DRAWING, "a.png"), saved(WebItemKind.SELECTION, null))
+        assertThat(MissingShots.notice(shotless, true)).isEqualTo(MissingShots.NOTICE)
+        assertThat(MissingShots.notice(shotless, false)).isNull()
     }
 
     @Test
-    fun theTrackerReportsWhetherAnythingIsWaiting() {
-        val t = ShotTracker()
-        assertThat(t.isEmpty()).isTrue()
-        t.mark(1)
-        assertThat(t.isEmpty()).isFalse()
-        t.take()
-        assertThat(t.isEmpty()).isTrue()
-    }
-
-    @Test
-    fun aDeletedOrMergedItemLeavesNoShotBehind() {
-        val t = ShotTracker()
-        t.mark(1)
-        t.mark(2)
-        t.cancel(1)
-        assertThat(t.take()).containsExactly(2L)
-    }
-
-    @Test
-    fun backgroundShotsNeverMakeANoticeOnlyASendWithMissingShotsDoes() {
-        assertThat(ShotOutcome.sendNotice(listOf(ShotOutcome.SAVED, ShotOutcome.SAVED))).isNull()
-        assertThat(ShotOutcome.sendNotice(emptyList())).isNull()
-        assertThat(ShotOutcome.sendNotice(listOf(ShotOutcome.SAVED, ShotOutcome.SKIPPED))).describedAs("a scrolled-out live mark is missing too").isEqualTo(ShotOutcome.MISSING_NOTICE)
-        assertThat(ShotOutcome.sendNotice(listOf(ShotOutcome.SAVED, ShotOutcome.BUSY, ShotOutcome.FAILED))).isEqualTo(ShotOutcome.MISSING_NOTICE)
+    fun noNoticeWhenEveryOpenMarkHasAShotOrTheShotlessOnesAreNotMarks() {
+        assertThat(MissingShots.notice(emptyList(), true)).isNull()
+        assertThat(MissingShots.notice(listOf(saved(WebItemKind.DRAWING, "a.png")), true)).isNull()
+        assertThat(MissingShots.notice(listOf(saved(WebItemKind.ELEMENT, null), saved(WebItemKind.DRAWING, null, WebItemStatus.DISMISSED)), true)).isNull()
     }
 
     @Test
@@ -147,17 +129,6 @@ class WebAnnotationLogicTest {
         assertThat(WebHotKeys.resolve(KeyEvent.VK_DELETE, 0, HotKeyModes(), false)).isNull()
         assertThat(WebHotKeys.resolve(KeyEvent.VK_DELETE, InputEvent.CTRL_DOWN_MASK, marks, false)).isNull()
         assertThat(WebHotKeys.resolve(KeyEvent.VK_DELETE, 0, marks, true)).isNull()
-    }
-
-    @Test
-    fun savedMarksAreDrawnFromDocumentPointsMinusScrollAndRingsAreOutlined() {
-        val box = CssRect(10.0, 20.0, 30.0, 40.0)
-        val line = shape("a", listOf(WebShape.Point(100.0, 500.0), WebShape.Point(150.0, 520.0)), WebShape.Type.ARROW)
-        val ring = shape("r", type = WebShape.Type.RING)
-        val drawn = AnnotatedCapture.drawnMarks(listOf(line, ring), 0.0, 400.0, box)
-        assertThat(drawn).hasSize(2)
-        assertThat(drawn[0].points()).containsExactly(WebShape.Point(100.0, 100.0), WebShape.Point(150.0, 120.0))
-        assertThat(drawn[1].type()).isNull()
     }
 
     @Test

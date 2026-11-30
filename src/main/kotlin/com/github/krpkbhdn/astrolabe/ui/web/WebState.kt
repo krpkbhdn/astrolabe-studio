@@ -60,13 +60,14 @@ class WebState(
     teamOptions: (projectId: Long) -> TeamOptions = { TeamOptions.NONE },
     private val ioContext: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.IO,
 ) {
-    private val drafts = WebDrafts(service, scope, reportError)
+    private val drafts = WebDrafts(service, scope, reportError) { attachShots }
     private val context = WebContextActions(scope, notify = reportError) { view, target -> drafts.captureAtPick(view, target) }
     private val annotations = WebAnnotations(
-        service, reviewService::limits, scope, reportError, ::stopPicking, canShoot = { screenshots.photographable(it) }, pushPins = { events.pushPins(it) },
+        service, service::shotSettings, scope, reportError, ::stopPicking, canShoot = { screenshots.canShoot(it) }, pushPins = { events.pushPins(it) },
+        attachShots = { attachShots },
     )
     private val events: WebPageEvents = WebPageEvents(service, drafts, scope, reportError, context, annotations, service::annotationLimits)
-    private val delivery = WebDelivery(service, enqueue, startSession, live, scope, reportError, teamOptions) { projectId ->
+    private val delivery = WebDelivery(service, enqueue, startSession, live, scope, reportError, teamOptions, includeShots = { attachShots }) { projectId ->
         pool.find(projectId)?.let { annotations.flush(it) }
     }
     private val targets = WebCaptureTargets(reviewService, scope, reportError)
@@ -89,6 +90,16 @@ class WebState(
     fun chooseHistory(modes: HistoryModes) {
         history = modes
         onHistoryChange(modes)
+    }
+
+    /** Whether marks and picked elements carry a screenshot; the owner of the stored setting sets the start value and [onAttachShotsChange]. */
+    var attachShots by mutableStateOf(true)
+        private set
+    var onAttachShotsChange: (Boolean) -> Unit = {}
+
+    fun chooseAttachShots(on: Boolean) {
+        attachShots = on
+        onAttachShotsChange(on)
     }
 
     /** Why the browser cannot run here, or null when it can (or [prepare] has not answered yet). */
@@ -150,6 +161,8 @@ class WebState(
     }
 
     internal fun sweepIdle() = pool.closeIdle()
+
+    val shotWarnCount: Int get() = service.shotSettings().warnCount()
 
     fun revisions(projectId: Long): List<WebRevision> = data.revisions(projectId)
 
@@ -366,7 +379,6 @@ class WebState(
     fun setStatus(item: WebItem, status: WebItemStatus) = guarded { service.setStatus(item.id(), status) }
 
     fun delete(view: WebView, item: WebItem) {
-        view.annotations.shots.cancel(item.id())   // a shot still pending for a deleted item would be a ghost
         scope.launch {
             runGuarded(reportError) {
                 ioContext.io { service.deleteItem(view.projectId, item.id()) }

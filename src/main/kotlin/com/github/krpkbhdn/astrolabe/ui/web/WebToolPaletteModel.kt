@@ -17,5 +17,7 @@ object WebToolPaletteModel {
     /** A page is loaded (not blank, not about:); the palette reads this from the observed page state so it enables as soon as the page opens. */
     fun pageReady(url: String): Boolean = url.isNotBlank() && !url.startsWith("about:")
 
+    fun attachTooltip(on: Boolean): String = "Attach screenshots: ${if (on) "on" else "off"} - marks and picked elements ${if (on) "carry" else "carry no"} a screenshot"
+
     fun tooltip(tool: WebTool): String = "${tool.label} - ${tool.hint}"
 }

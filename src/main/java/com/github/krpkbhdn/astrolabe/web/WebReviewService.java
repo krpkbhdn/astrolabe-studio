@@ -58,6 +58,10 @@ public class WebReviewService {
         return validator.limits();
     }
 
+    public WebShotSettings shotSettings() {
+        return new WebShotSettings(properties.shotShortSide(), properties.shotLongSide(), properties.shotWarnCount(), properties.shotFrameWait());
+    }
+
     public Duration screenshotTimeout() {
         return properties.screenshotTimeout();
     }
@@ -71,6 +75,11 @@ public class WebReviewService {
         var revision = transaction.execute(status -> repository.pendingOrNewRevision(projectId));
         listeners.fire();
         return revision;
+    }
+
+    /** The project's PENDING revision if there is one; unlike {@link #currentRevision} it never creates it. */
+    public Optional<WebRevision> findPendingRevision(long projectId) {
+        return repository.pendingRevision(projectId);
     }
 
     public List<WebRevision> revisions(long projectId) {
@@ -321,8 +330,27 @@ public class WebReviewService {
         itemLock.lock();
         try {
             var ref = repository.itemRef(itemId).orElseThrow(() -> new IllegalArgumentException("Item not found: " + itemId));
+            if (ref.status() != WebItemStatus.OPEN) {
+                return;   // sent or settled meanwhile: its screenshots are gone or final
+            }
             var file = screenshots.save(ref.projectId(), ref.revisionId(), ref.n(), png);
             repository.setScreenshot(itemId, file);
+        } finally {
+            itemLock.unlock();
+        }
+        listeners.fire();
+    }
+
+    /** Forgets the item's screenshot (reference and file) so a re-shoot that fails leaves it counted as missing; a gone item is ignored. */
+    public void clearScreenshot(long itemId) {
+        itemLock.lock();
+        try {
+            var ref = repository.itemRef(itemId);
+            if (ref.isEmpty()) {
+                return;
+            }
+            repository.setScreenshot(itemId, null);
+            bestEffort(() -> screenshots.delete(ref.get().projectId(), ref.get().revisionId(), ref.get().n()));
         } finally {
             itemLock.unlock();
         }
@@ -336,6 +364,10 @@ public class WebReviewService {
      * @throws IllegalArgumentException for an unknown revision or one without open items
      */
     public WebFeedback prepareFeedback(long revisionId) {
+        return prepareFeedback(revisionId, true);
+    }
+
+    public WebFeedback prepareFeedback(long revisionId, boolean includeShots) {
         var feedback = transaction.execute(status -> {
             var revision = repository.findRevision(revisionId).orElseThrow(() -> new IllegalArgumentException("Revision not found: " + revisionId));
             if (revision.status() != ReviewStatus.PENDING) {
@@ -348,7 +380,7 @@ public class WebReviewService {
             items.forEach(item -> repository.markSent(item.id()));
             repository.markRevisionSent(revisionId);
             return feedbackWriter.write(repository.projectName(revision.projectId()), revision, repository.pages(revision.projectId()), items,
-                    screenshots.directory(revision.projectId(), revisionId));
+                    screenshots.directory(revision.projectId(), revisionId), includeShots);
         });
         listeners.fire();
         return feedback;
@@ -361,13 +393,21 @@ public class WebReviewService {
 
     /** @throws IllegalStateException when the revision is not SENT, so OPEN items of a PENDING revision are never stranded */
     public void approve(long revisionId) {
-        transaction.executeWithoutResult(s -> {
-            var revision = repository.findRevision(revisionId).orElseThrow(() -> new IllegalArgumentException("Revision not found: " + revisionId));
-            if (revision.status() != ReviewStatus.SENT) {
-                throw new IllegalStateException("Only a sent revision can be approved.");
-            }
-            repository.approveRevision(revisionId);
-        });
+        itemLock.lock();   // a saveScreenshot in flight finishes before the folder goes, and a later one finds no file to write for a settled item
+        try {
+            var projectId = transaction.execute(s -> {
+                var revision = repository.findRevision(revisionId).orElseThrow(() -> new IllegalArgumentException("Revision not found: " + revisionId));
+                if (revision.status() != ReviewStatus.SENT) {
+                    throw new IllegalStateException("Only a sent revision can be approved.");
+                }
+                repository.approveRevision(revisionId);
+                repository.clearScreenshots(revisionId);
+                return revision.projectId();
+            });
+            bestEffort(() -> screenshots.deleteShots(projectId, revisionId));
+        } finally {
+            itemLock.unlock();
+        }
         listeners.fire();
     }
 

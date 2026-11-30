@@ -343,7 +343,6 @@ class WebAnnotationsTest {
         assertThat(view.pageItems.map { it.id() }).containsExactly(30L)
         assertThat(view.selectedItemId).isNull()
         assertThat(a.marks).isEmpty()
-        assertThat(a.shots.take()).containsExactly(8L)
     }
 
     @Test
@@ -357,7 +356,6 @@ class WebAnnotationsTest {
         assertThat(a.drawing.isEmpty).isTrue()
         assertThat(a.marks).isEmpty()
         assertThat(a.chip).isEqualTo(ChipState.Hidden)
-        assertThat(a.shots.isEmpty()).isTrue()
         assertThat(a.afterglow).hasSize(1)
         fx.tick(150)
         assertThat(a.afterglow).isEmpty()
@@ -392,6 +390,60 @@ class WebAnnotationsTest {
         }
         assertThat(small.view.annotations.drawing.size).isEqualTo(1)
         assertThat(small.errors).containsExactly("Too many marks are waiting to be placed")
+    }
+
+    // --- eager shots ---
+
+    private fun frameReady() {
+        view.layout = PageViewport(800, 600)
+        host.emitFrame(800, 600, androidx.compose.ui.graphics.Color.White)
+        host.captureResult = byteArrayOf(1)
+    }
+
+    private fun renderedReply(id: Long) = fx.answer("markBoxesRendered") { InspectorMessage.MarkBoxes(it, listOf(InspectorMessage.MarkBox(id, Rect(100.0, 100.0, 50.0, 40.0)))) }
+
+    @Test
+    fun `a mark merged into a drawing re-shoots that drawing from the current frame`() {
+        frameReady()
+        view.pageItems = listOf(fx.item(3))
+        `when`(service.mergeDrawings(anyLong(), anyList(), anyString(), anyList())).thenReturn(fx.item(3))
+        requested()
+        anchored(listOf(3L))
+        fx.step()
+        renderedReply(3)
+        verify(service).saveScreenshot(eq(3L), any())
+        assertThat(host.captureCalls).hasSize(1)
+    }
+
+    @Test
+    fun `a send waits for a shot in flight and then reports a mark left without one once`() {
+        frameReady()
+        `when`(fx.addItemAny()).thenReturn(fx.item(8))
+        fx.serviceHolds(fx.item(8))
+        requested()
+        anchored(emptyList())
+        fx.step()
+        val send = fx.scope.launch { annotations.flush(view) }
+        fx.step()
+        assertThat(send.isCompleted).describedAs("the page has not drawn the mark yet").isFalse()
+        renderedReply(8)
+        assertThat(send.isCompleted).isTrue()
+        assertThat(fx.errors).containsExactly(MissingShots.NOTICE)   // the service fake never stores the file
+    }
+
+    @Test
+    fun `with screenshots off a mark is not shot and a send raises no notice and reads no items`() {
+        fx.attach = false
+        frameReady()
+        `when`(fx.addItemAny()).thenReturn(fx.item(8))
+        requested()
+        anchored(emptyList())
+        fx.step()
+        fx.scope.launch { annotations.flush(view) }
+        fx.step()
+        assertThat(fx.queries("markBoxesRendered")).isZero()
+        assertThat(fx.errors).isEmpty()
+        verify(service, never()).allItems(anyLong())
     }
 
     // --- limits come from the service ---
@@ -551,42 +603,6 @@ class WebAnnotationsTest {
         assertThat(a.commentText.text.toString()).isEqualTo("note")
         assertThat(a.saving).isFalse()
         verify(service, times(1)).addItem(anyLong(), anyString(), anyString(), any(), anyString(), anyList(), any(), any(), anyList(), anyList())
-    }
-
-    @Test
-    fun `a saved selection is photographed with its boxes moved by the scroll since, once`() {
-        fx.shotReady()
-        fx.canShoot = false
-        host.scroll = PageScroll(0.0, 0.0)
-        `when`(fx.addItemAny()).thenReturn(fx.item(9, kind = WebItemKind.SELECTION))
-        fx.select(1)
-        a.commentText.setTextAndPlaceCursorAtEnd("note")
-        annotations.submitChip(view)
-        fx.step()
-        fx.answer("captureBoxes") { InspectorMessage.CaptureBoxes(it, listOf(InspectorMessage.BoxTarget(Rect(100.0, 100.0, 50.0, 40.0), 1))) }
-        assertThat(a.selection.isEmpty).describedAs("the selection is cleared once its boxes are taken").isTrue()
-        host.scroll = PageScroll(0.0, 30.0)   // the page scrolled while the shot waited for its turn
-        fx.canShoot = true
-        fx.tick(300)
-        val region = host.screenshotCalls.single() as ShotArea.Region
-        assertThat(region.xCss).isEqualTo(52.0)
-        assertThat(region.yCss).describedAs("100 - 30 scrolled - 48 margin").isEqualTo(22.0)
-        verify(service).saveScreenshot(eq(9L), any())
-        assertThat(fx.errors).isEmpty()
-        assertThat(a.shots.isEmpty()).describedAs("a selection shot is never retried through the mark path").isTrue()
-    }
-
-    @Test
-    fun `a selection shot that fails is reported once at that moment and nothing is left to retry`() {
-        fx.shotReady()
-        host.screenshotResult = null
-        `when`(fx.addItemAny()).thenReturn(fx.item(9, kind = WebItemKind.SELECTION))
-        fx.select(1)
-        annotations.submitChip(view)
-        fx.step()
-        fx.answer("captureBoxes") { InspectorMessage.CaptureBoxes(it, listOf(InspectorMessage.BoxTarget(Rect(100.0, 100.0, 50.0, 40.0), 1))) }
-        assertThat(fx.errors).containsExactly(ShotOutcome.MISSING_NOTICE)
-        assertThat(a.shots.isEmpty()).isTrue()
     }
 
     // --- documents and pages ---

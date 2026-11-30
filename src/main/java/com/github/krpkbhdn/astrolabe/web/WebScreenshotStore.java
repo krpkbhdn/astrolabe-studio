@@ -106,12 +106,21 @@ public class WebScreenshotStore {
 
     /** Removes the revision's screenshot folder and its web-review-r&lt;number&gt;.md. */
     public void deleteRevision(long projectId, long revisionId, int number) {
+        deleteShots(projectId, revisionId);
+        try {
+            Files.deleteIfExists(directory(projectId, revisionId).resolveSibling("web-review-r" + number + ".md"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Removes the revision's screenshot folder only; a symlinked folder is unlinked, never followed. */
+    public void deleteShots(long projectId, long revisionId) {
         var directory = directory(projectId, revisionId);
         try {
             if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
                 TreeDeleter.delete(directory);
             }
-            Files.deleteIfExists(directory.resolveSibling("web-review-r" + number + ".md"));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

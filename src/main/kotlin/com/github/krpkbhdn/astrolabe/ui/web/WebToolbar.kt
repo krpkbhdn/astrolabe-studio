@@ -114,6 +114,9 @@ private fun ReviewDeliveryButton(projectId: Long, state: WebState) {
     val pending = revisions.firstOrNull { it.status() == ReviewStatus.PENDING }
     if (pending != null) {
         val open = state.pendingCount(projectId)
+        ShotBudget.warning(ShotBudget.count(state.items(pending.id())), state.shotWarnCount)?.let {
+            IconButton(Icons.Alert, {}, tooltip = it, tint = colors.warning)
+        }
         val sending = state.isSending(pending.id())
         AppButton(
             if (open > 0) "Send ($open)" else "Send", { state.send(pending) }, variant = ButtonVariant.PRIMARY, icon = Icons.Send,

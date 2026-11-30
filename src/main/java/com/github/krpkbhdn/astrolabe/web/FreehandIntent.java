@@ -10,8 +10,8 @@ public enum FreehandIntent {
     CROSS_OUT("crossing out (remove)"),
     STRIKE_THROUGH("strike-through (remove)"),
     UNDERLINE("underline"),
-    CIRCLE_AROUND("circle around (focus)"),
-    SCRIBBLE("scribble over");
+    CIRCLE_AROUND("circle/attention (not delete)"),
+    SCRIBBLE("scribble (unclear, do not assume remove)");
 
     /** Cross-out: the stroke's box must cover this share of the anchor width and height. */
     static final double CROSS_MIN_COVER = 0.6;
@@ -29,9 +29,8 @@ public enum FreehandIntent {
     /** Underline: mean v lies in the bottom quarter (and just below it); it must span this share of the width. */
     static final double UNDERLINE_BAND_MIN = 0.75;
     static final double UNDERLINE_MIN_WIDTH = 0.3;
-    /** Circle: start and end are within this share of the stroke box diagonal; the box encloses this share of the anchor. */
+    /** Circle: start and end are within this share of the stroke box diagonal (a closed loop of any size is an attention mark, never a cross-out). */
     static final double CLOSED_MAX_GAP = 0.15;
-    static final double CIRCLE_MIN_COVER = 0.7;
     static final int MIN_POINTS = 2;
     static final int MIN_CLOSED_POINTS = 4;
     /** Movement below this (box fractions) does not count as a change of direction. */
@@ -72,8 +71,7 @@ public enum FreehandIntent {
         var meanY = points.stream().mapToDouble(WebShape.Point::y).average().orElse(0);
         var spread = maxY - minY;
 
-        if (points.size() >= MIN_CLOSED_POINTS && diagonal > 0 && gap <= CLOSED_MAX_GAP * diagonal
-                && coverW >= CIRCLE_MIN_COVER && coverH >= CIRCLE_MIN_COVER) {
+        if (points.size() >= MIN_CLOSED_POINTS && diagonal > 0 && gap <= CLOSED_MAX_GAP * diagonal) {
             return CIRCLE_AROUND;
         }
         if (coverW >= CROSS_MIN_COVER && coverH >= CROSS_MIN_COVER

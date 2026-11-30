@@ -1,5 +1,16 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
+import com.github.krpkbhdn.astrolabe.web.WebItem
+import com.github.krpkbhdn.astrolabe.web.WebItemStatus
+
+/** The soft limit on screenshots in one review: past it a warning shows, sending is never blocked. */
+object ShotBudget {
+    fun count(items: List<WebItem>): Int = items.count { it.status() == WebItemStatus.OPEN && it.screenshotFile() != null }
+
+    fun warning(shotCount: Int, warnAt: Int): String? =
+        if (shotCount > warnAt) "$shotCount screenshots: each costs Claude roughly 1k+ tokens of context" else null
+}
+
 enum class ConsoleLevel { DEBUG, LOG, INFO, WARN, ERROR }
 
 data class ConsoleLine(

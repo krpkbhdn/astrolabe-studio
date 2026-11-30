@@ -3,6 +3,7 @@ package com.github.krpkbhdn.astrolabe.ui.icons
 /** Lucide 24x24 stroke paths (ISC, see LICENSE-lucide.txt), shapes pre-converted to path data by a one-off script. */
 internal val lucidePaths: Map<String, String> = mapOf(
     "plus" to "M5 12h14M12 5v14",
+    "image" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM11 9a2 2 0 1 0-4 0a2 2 0 1 0 4 0M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
     "camera" to "M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4zM9 13a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
     "mic" to "M12 19v3M19 10v2a7 7 0 0 1-14 0v-2M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z",
     "mic-off" to "M12 19v3M15 9.34V5a3 3 0 0 0-5.68-1.33M16.95 16.95A7 7 0 0 1 5 12v-2M18.89 13.23A7 7 0 0 0 19 12v-2M2 2l20 20M9 9v3a3 3 0 0 0 5.12 2.12",

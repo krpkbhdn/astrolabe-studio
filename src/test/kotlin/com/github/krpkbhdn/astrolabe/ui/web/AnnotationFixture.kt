@@ -5,7 +5,6 @@ package com.github.krpkbhdn.astrolabe.ui.web
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import com.github.krpkbhdn.astrolabe.ui.web.browser.FakePageHost
 import com.github.krpkbhdn.astrolabe.ui.web.browser.PageShot
-import com.github.krpkbhdn.astrolabe.ui.web.browser.ShotLimits
 import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import com.github.krpkbhdn.astrolabe.web.ElementAnchor
 import com.github.krpkbhdn.astrolabe.web.WebItem
@@ -14,6 +13,7 @@ import com.github.krpkbhdn.astrolabe.web.WebItemStatus
 import com.github.krpkbhdn.astrolabe.web.WebReviewService
 import com.github.krpkbhdn.astrolabe.web.WebRevision
 import com.github.krpkbhdn.astrolabe.web.WebShape
+import com.github.krpkbhdn.astrolabe.web.WebShotSettings
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,7 +45,8 @@ internal class AnnotationFixture(val limits: AnnotationLimits = LIMITS) {
         it.pageKey = pageKeyOf(PAGE_URL)
     }
     var canShoot = true
-    val annotations = WebAnnotations(service, { SHOT_LIMITS }, scope, { errors += it }, {}, { canShoot }, {}, ioContext)
+    var attach = true
+    val annotations = WebAnnotations(service, { SHOT_SETTINGS }, scope, { errors += it }, {}, { canShoot }, {}, { attach }, ioContext)
     val body = ElementTarget("body", "/html/body", "body", "", emptyList(), "", "", null, null, emptyMap(), null, null, null, null)
 
     fun step() = scope.runCurrent()
@@ -91,7 +92,7 @@ internal class AnnotationFixture(val limits: AnnotationLimits = LIMITS) {
     fun serviceHolds(vararg items: WebItem) {
         val revision = mock(WebRevision::class.java)
         `when`(revision.id()).thenReturn(REVISION_ID)
-        `when`(service.currentRevision(1)).thenReturn(revision)
+        `when`(service.findPendingRevision(1)).thenReturn(java.util.Optional.of(revision))
         `when`(service.allItems(REVISION_ID)).thenReturn(items.toList())
     }
 
@@ -103,7 +104,7 @@ internal class AnnotationFixture(val limits: AnnotationLimits = LIMITS) {
 
     companion object {
         val LIMITS = AnnotationLimits(20, 10, 200, 512, 20.0)
-        val SHOT_LIMITS = ShotLimits(32_767, 64_000_000, 52_428_800)
+        val SHOT_SETTINGS = WebShotSettings(768, 1568, 50, java.time.Duration.ofMillis(500))
         const val REVISION_ID = 5L
         const val PAGE_URL = "http://localhost/"
         private val UUID_PATTERN = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

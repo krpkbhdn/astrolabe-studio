@@ -1,6 +1,8 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
+import com.github.krpkbhdn.astrolabe.web.WebItem
 import com.github.krpkbhdn.astrolabe.web.WebItemKind
+import com.github.krpkbhdn.astrolabe.web.WebItemStatus
 import com.github.krpkbhdn.astrolabe.web.WebShape
 import java.awt.event.KeyEvent
 
@@ -85,29 +87,13 @@ internal object ChipLifecycle {
     fun selectionCleared(state: ChipState): ChipState = if (state is ChipState.Hint) ChipState.Hidden else state
 }
 
-/** Items whose shapes changed since their last annotated screenshot; shots are taken only when the feedback is sent, never per change. */
-internal class ShotTracker {
-    private val dirty = LinkedHashSet<Long>()
+/** The one notice a send gets about marks that go out without a screenshot. */
+internal object MissingShots {
+    const val NOTICE = "Some marks were sent without a screenshot"
 
-    @Synchronized fun mark(id: Long) { dirty.add(id) }
-
-    @Synchronized fun cancel(id: Long) { dirty.remove(id) }
-
-    @Synchronized fun isEmpty(): Boolean = dirty.isEmpty()
-
-    /** Everything waiting for a shot, oldest first; the caller marks again what it could not shoot. */
-    @Synchronized fun take(): List<Long> = dirty.toList().also { dirty.clear() }
-}
-
-/** How one annotated screenshot ended. Only an item that is still there and has no SAVED shot is missing when the user sends (a scrolled-out mark, or one on another page, is SKIPPED, and missing too). */
-internal enum class ShotOutcome {
-    SAVED, SKIPPED, BUSY, FAILED;
-
-    companion object {
-        const val MISSING_NOTICE = "Some marks were sent without a screenshot"
-
-        /** The one notice a send gets when a shot of [outcomes] (live items only) is missing; null when every shot was taken. */
-        fun sendNotice(outcomes: List<ShotOutcome>): String? = if (outcomes.any { it != SAVED }) MISSING_NOTICE else null
+    /** [NOTICE] when screenshots are attached and an OPEN drawing or selection has none (its shot failed, or the frame never arrived); null otherwise. */
+    fun notice(items: List<WebItem>, attachOn: Boolean): String? = NOTICE.takeIf {
+        attachOn && items.any { it.status() == WebItemStatus.OPEN && it.kind() != WebItemKind.ELEMENT && it.screenshotFile() == null }
     }
 }
 

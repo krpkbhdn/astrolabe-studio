@@ -151,6 +151,35 @@ class WebReviewServiceTest {
     }
 
     @Test
+    void approveDeletesTheScreenshotFolderAndClearsTheFiles() {
+        var item = add("a");
+        service.saveScreenshot(item.id(), PNG);
+        var revision = service.currentRevision(projectId);
+        service.prepareFeedback(revision.id());
+        assertThat(temp.resolve("web-review/" + projectId + "/" + revision.id())).exists();
+
+        service.approve(revision.id());
+
+        assertThat(temp.resolve("web-review/" + projectId + "/" + revision.id())).doesNotExist();
+        assertThat(service.allItems(revision.id())).extracting(WebItem::screenshotFile).containsExactly((String) null);
+    }
+
+    @Test
+    void prepareFeedbackWithoutShotsOmitsThem() throws Exception {
+        var item = add("fix it");
+        service.saveScreenshot(item.id(), PNG);
+
+        var feedback = service.prepareFeedback(service.currentRevision(projectId).id(), false);
+
+        assertThat(Files.readString(feedback.markdown())).contains("comment: `fix it`").doesNotContain("shot:", "Screenshots:");
+    }
+
+    @Test
+    void shotSettingsComeFromTheProperties() {
+        assertThat(service.shotSettings()).isEqualTo(new WebShotSettings(768, 1568, 50, Duration.ofMillis(500)));
+    }
+
+    @Test
     void reopeningAnOlderItemMovesItToTheCurrentRevisionWithStableNumber() {
         var item = add("a");
         var first = service.currentRevision(projectId);
@@ -272,7 +301,7 @@ class WebReviewServiceTest {
     void failedMarkdownWriteRollsTheStatusChangesBack() {
         var failing = org.mockito.Mockito.mock(WebFeedbackWriter.class);
         org.mockito.Mockito.when(failing.write(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenThrow(new java.io.UncheckedIOException(new java.io.IOException("disk")));
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean())).thenThrow(new java.io.UncheckedIOException(new java.io.IOException("disk")));
         var properties = new WebReviewProperties(600, List.of("display"), 1024, 3);
         var service = new WebReviewService(jdbc, new TransactionTemplate(new DataSourceTransactionManager(dataSource)), properties,
                 new WebScreenshotStore(new AppProperties(temp), properties), failing);
@@ -389,7 +418,6 @@ class WebReviewServiceTest {
         jdbc.sql("UPDATE web_review_revision SET settled_at = '2020-01-01 00:00:00' WHERE id = ?").param(oldRevision.id()).update();
         jdbc.sql("UPDATE web_review_revision SET settled_at = '2020-01-01 00:00:00' WHERE id = ?").param(sent.id()).update();
         var folder = temp.resolve("web-review/" + projectId + "/" + oldRevision.id());
-        assertThat(folder).exists();
 
         var removed = service.deleteApprovedBefore(java.time.Instant.parse("2021-01-01T00:00:00Z"));
 
@@ -648,6 +676,35 @@ class WebReviewServiceTest {
         service.updateDrawing(drawing.id(), List.of(shape(WebShape.Type.RING, 0), shape(WebShape.Type.RING, 0)));
 
         assertThat(service.allItems(drawing.revisionId()).get(0).screenshotFile()).isNull();
+    }
+
+    @Test
+    void clearScreenshotDropsTheReferenceAndTheFile() {
+        var drawing = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
+        service.saveScreenshot(drawing.id(), PNG);
+
+        service.clearScreenshot(drawing.id());
+
+        assertThat(service.allItems(drawing.revisionId()).get(0).screenshotFile()).isNull();
+        service.clearScreenshot(9999L);
+    }
+
+    @Test
+    void findPendingRevisionNeverCreatesOne() {
+        assertThat(service.findPendingRevision(projectId)).isEmpty();
+        assertThat(service.revisions(projectId)).isEmpty();
+    }
+
+    @Test
+    void aLateScreenshotOfASettledItemIsIgnored() {
+        var item = add("c");
+        var revisionId = item.revisionId();
+        service.prepareFeedback(revisionId, true);
+        service.approve(revisionId);
+
+        service.saveScreenshot(item.id(), PNG);
+
+        assertThat(service.allItems(revisionId).get(0).screenshotFile()).isNull();
     }
 
     @Test

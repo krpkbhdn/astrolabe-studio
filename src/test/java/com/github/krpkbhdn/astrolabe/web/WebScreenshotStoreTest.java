@@ -55,6 +55,34 @@ class WebScreenshotStoreTest {
     }
 
     @Test
+    void deleteShotsRemovesTheFolderAndIgnoresAMissingOne() {
+        var store = store(1000);
+        store.save(1, 1, 1, PNG);
+
+        store.deleteShots(1, 1);
+        store.deleteShots(1, 1);
+
+        assertThat(temp.resolve("web-review/1/1")).doesNotExist();
+        assertThat(temp.resolve("web-review/1")).exists();
+    }
+
+    @Test
+    void deleteShotsDoesNotFollowASymlinkedFolder() throws java.io.IOException {
+        var outside = Files.createDirectory(temp.resolve("outside"));
+        Files.writeString(outside.resolve("keep.txt"), "x");
+        Files.createDirectories(temp.resolve("web-review/1"));
+        try {
+            Files.createSymbolicLink(temp.resolve("web-review/1/1"), outside);
+        } catch (UnsupportedOperationException | java.io.IOException e) {
+            org.junit.jupiter.api.Assumptions.abort("symlinks unavailable");
+        }
+
+        store(1000).deleteShots(1, 1);
+
+        assertThat(outside.resolve("keep.txt")).exists();
+    }
+
+    @Test
     void movesAndDeletesFiles() {
         var store = store(1000);
         store.save(1, 1, 1, PNG);

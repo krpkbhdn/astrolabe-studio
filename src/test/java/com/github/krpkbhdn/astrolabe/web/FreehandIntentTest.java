@@ -42,6 +42,12 @@ class FreehandIntentTest {
     }
 
     @Test
+    void aSmallClosedLoopInsideTheBoxIsAttentionNotACrossOut() {
+        assertThat(FreehandIntent.of(points(0.2, 0.5, 0.5, 0.2, 0.8, 0.5, 0.5, 0.8, 0.2, 0.52))).isEqualTo(FreehandIntent.CIRCLE_AROUND);
+        assertThat(FreehandIntent.CIRCLE_AROUND.label()).contains("attention").doesNotContain("remove");
+    }
+
+    @Test
     void aZigzagOutsideTheBoxIsAScribble() {
         assertThat(FreehandIntent.of(points(3, 3, 4, 4, 3, 4, 4, 3))).isEqualTo(FreehandIntent.SCRIBBLE);
     }

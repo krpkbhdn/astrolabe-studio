@@ -29,6 +29,12 @@ class WebToolPaletteModelTest {
     }
 
     @Test
+    fun attachTooltipNamesTheState() {
+        assertThat(WebToolPaletteModel.attachTooltip(true)).startsWith("Attach screenshots: on")
+        assertThat(WebToolPaletteModel.attachTooltip(false)).startsWith("Attach screenshots: off")
+    }
+
+    @Test
     fun tooltipNamesTheTool() {
         assertThat(WebToolPaletteModel.tooltip(WebTool.PEN)).startsWith("Pen")
     }

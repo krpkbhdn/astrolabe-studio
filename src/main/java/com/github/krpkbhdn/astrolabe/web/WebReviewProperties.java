@@ -27,7 +27,11 @@ public record WebReviewProperties(@DefaultValue("" + WebReviewProperties.DEFAULT
         @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_PAGES_PER_PROJECT) int maxPagesPerProject,
         @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_SHAPES) int maxShapes, @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_TARGETS) int maxTargets,
         @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_COVERS) int maxCovers, @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_FREEHAND_POINTS) int maxFreehandPoints,
-        @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_REL) double maxRel, @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_COMMENT_CHARS) int maxCommentChars) {
+        @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_REL) double maxRel, @DefaultValue("" + WebReviewProperties.DEFAULT_MAX_COMMENT_CHARS) int maxCommentChars,
+        @DefaultValue("" + WebReviewProperties.DEFAULT_SHOT_SHORT_SIDE) int shotShortSide,
+        @DefaultValue("" + WebReviewProperties.DEFAULT_SHOT_LONG_SIDE) int shotLongSide,
+        @DefaultValue("" + WebReviewProperties.DEFAULT_SHOT_WARN_COUNT) int shotWarnCount,
+        @DefaultValue(WebReviewProperties.DEFAULT_SHOT_FRAME_WAIT_MILLIS + "ms") Duration shotFrameWait) {
 
     public static final int DEFAULT_OUTER_HTML_LIMIT = 600;
     public static final long DEFAULT_MAX_SCREENSHOT_BYTES = 5_242_880L;
@@ -45,6 +49,11 @@ public record WebReviewProperties(@DefaultValue("" + WebReviewProperties.DEFAULT
     public static final int DEFAULT_MAX_FREEHAND_POINTS = 512;
     public static final double DEFAULT_MAX_REL = 20;
     public static final int DEFAULT_MAX_COMMENT_CHARS = 4000;
+    public static final int DEFAULT_SHOT_SHORT_SIDE = 768;
+    public static final int DEFAULT_SHOT_LONG_SIDE = 1568;
+    public static final int DEFAULT_SHOT_WARN_COUNT = 50;
+    public static final int DEFAULT_SHOT_FRAME_WAIT_MILLIS = 500;
+    private static final Duration DEFAULT_SHOT_FRAME_WAIT = Duration.ofMillis(DEFAULT_SHOT_FRAME_WAIT_MILLIS);
 
     @ConstructorBinding
     public WebReviewProperties {
@@ -64,6 +73,10 @@ public record WebReviewProperties(@DefaultValue("" + WebReviewProperties.DEFAULT
             throw new IllegalArgumentException("astrolabe.web-review.max-rel must be positive, got: " + maxRel);
         }
         positive("astrolabe.web-review.max-comment-chars", maxCommentChars);
+        positive("astrolabe.web-review.shot-short-side", shotShortSide);
+        positive("astrolabe.web-review.shot-long-side", shotLongSide);
+        positive("astrolabe.web-review.shot-warn-count", shotWarnCount);
+        positive("astrolabe.web-review.shot-frame-wait", shotFrameWait);
         computedKeys = List.copyOf(computedKeys);
     }
 
@@ -71,13 +84,24 @@ public record WebReviewProperties(@DefaultValue("" + WebReviewProperties.DEFAULT
     public WebReviewProperties(int outerHtmlLimit, List<String> computedKeys, long maxScreenshotBytes, int maxItemsPerRevision) {
         this(outerHtmlLimit, computedKeys, maxScreenshotBytes, maxItemsPerRevision, Duration.ofDays(DEFAULT_RETENTION_DAYS), DEFAULT_MAX_LIVE_BROWSERS,
                 Duration.ofMinutes(DEFAULT_IDLE_BROWSER_TTL_MINUTES), DEFAULT_SCREENSHOT_TIMEOUT, DEFAULT_MAX_PAGES_PER_PROJECT,
-                DEFAULT_MAX_SHAPES, DEFAULT_MAX_TARGETS, DEFAULT_MAX_COVERS, DEFAULT_MAX_FREEHAND_POINTS, DEFAULT_MAX_REL, DEFAULT_MAX_COMMENT_CHARS);
+                DEFAULT_MAX_SHAPES, DEFAULT_MAX_TARGETS, DEFAULT_MAX_COVERS, DEFAULT_MAX_FREEHAND_POINTS, DEFAULT_MAX_REL, DEFAULT_MAX_COMMENT_CHARS,
+                DEFAULT_SHOT_SHORT_SIDE, DEFAULT_SHOT_LONG_SIDE, DEFAULT_SHOT_WARN_COUNT, DEFAULT_SHOT_FRAME_WAIT);
+    }
+
+    /** The form without the screenshot tunables. */
+    public WebReviewProperties(int outerHtmlLimit, List<String> computedKeys, long maxScreenshotBytes, int maxItemsPerRevision,
+                               Duration retention, int maxLiveBrowsers, Duration idleBrowserTtl, Duration screenshotTimeout, int maxPagesPerProject,
+                               int maxShapes, int maxTargets, int maxCovers, int maxFreehandPoints, double maxRel, int maxCommentChars) {
+        this(outerHtmlLimit, computedKeys, maxScreenshotBytes, maxItemsPerRevision, retention, maxLiveBrowsers, idleBrowserTtl, screenshotTimeout,
+                maxPagesPerProject, maxShapes, maxTargets, maxCovers, maxFreehandPoints, maxRel, maxCommentChars,
+                DEFAULT_SHOT_SHORT_SIDE, DEFAULT_SHOT_LONG_SIDE, DEFAULT_SHOT_WARN_COUNT, DEFAULT_SHOT_FRAME_WAIT);
     }
 
     /** The 9-argument form with the default annotation limits. */
     public WebReviewProperties(int outerHtmlLimit, List<String> computedKeys, long maxScreenshotBytes, int maxItemsPerRevision,
                                Duration retention, int maxLiveBrowsers, Duration idleBrowserTtl, Duration screenshotTimeout, int maxPagesPerProject) {
         this(outerHtmlLimit, computedKeys, maxScreenshotBytes, maxItemsPerRevision, retention, maxLiveBrowsers, idleBrowserTtl, screenshotTimeout,
-                maxPagesPerProject, DEFAULT_MAX_SHAPES, DEFAULT_MAX_TARGETS, DEFAULT_MAX_COVERS, DEFAULT_MAX_FREEHAND_POINTS, DEFAULT_MAX_REL, DEFAULT_MAX_COMMENT_CHARS);
+                maxPagesPerProject, DEFAULT_MAX_SHAPES, DEFAULT_MAX_TARGETS, DEFAULT_MAX_COVERS, DEFAULT_MAX_FREEHAND_POINTS, DEFAULT_MAX_REL, DEFAULT_MAX_COMMENT_CHARS,
+                DEFAULT_SHOT_SHORT_SIDE, DEFAULT_SHOT_LONG_SIDE, DEFAULT_SHOT_WARN_COUNT, DEFAULT_SHOT_FRAME_WAIT);
     }
 }

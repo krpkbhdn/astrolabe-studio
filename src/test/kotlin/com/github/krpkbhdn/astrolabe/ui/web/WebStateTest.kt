@@ -24,6 +24,7 @@ import com.github.krpkbhdn.astrolabe.web.WebFeedback
 import com.github.krpkbhdn.astrolabe.web.DeviceCategory
 import com.github.krpkbhdn.astrolabe.web.AnnotationLimits
 import com.github.krpkbhdn.astrolabe.web.WebItem
+import com.github.krpkbhdn.astrolabe.web.WebShotSettings
 import com.github.krpkbhdn.astrolabe.web.WebViewport
 import com.github.krpkbhdn.astrolabe.web.WebItemStatus
 import com.github.krpkbhdn.astrolabe.web.WebPage
@@ -75,6 +76,7 @@ class WebStateTest {
         `when`(service.subscribe(any())).thenReturn(Runnable { })
         `when`(reviews.subscribe(any())).thenReturn(Runnable { })
         `when`(service.annotationLimits()).thenReturn(AnnotationLimits(20, 10, 200, 512, 4.0))
+        `when`(service.shotSettings()).thenReturn(WebShotSettings(768, 1568, 50, java.time.Duration.ofMillis(500)))
         `when`(service.browserLimits()).thenReturn(BrowserLimits(3, Duration.ofMinutes(10)))
     }
 
@@ -305,7 +307,7 @@ class WebStateTest {
     fun `a second send while one is running queues the prompt once`() {
         liveSessions = LiveSessions(sessions = listOf(snapshot("s1")))
         val release = java.util.concurrent.CountDownLatch(1)
-        `when`(service.prepareFeedback(5)).thenAnswer { release.await(); WebFeedback(Path.of("web.md"), "Read web.md") }
+        `when`(service.prepareFeedback(5, true)).thenAnswer { release.await(); WebFeedback(Path.of("web.md"), "Read web.md") }
         val revision = revision(5, ReviewStatus.PENDING, "s1")
 
         state.send(revision)
@@ -315,7 +317,7 @@ class WebStateTest {
 
         await { enqueued.isNotEmpty() && !state.isSending(5) }
         assertThat(enqueued).hasSize(1)
-        verify(service, times(1)).prepareFeedback(5)
+        verify(service, times(1)).prepareFeedback(5, true)
     }
 
     @Test
@@ -467,7 +469,7 @@ class WebStateTest {
     @Test
     fun `sending to the bound live session binds, marks and enqueues the prompt`() {
         liveSessions = LiveSessions(sessions = listOf(snapshot("s1")))
-        `when`(service.prepareFeedback(5)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
+        `when`(service.prepareFeedback(5, true)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
 
         state.send(revision(5, ReviewStatus.PENDING, "s1"))
 
@@ -479,13 +481,13 @@ class WebStateTest {
     @Test
     fun `sending without a session offers the live ones and a pick enqueues`() {
         liveSessions = LiveSessions(sessions = listOf(snapshot("s2")))
-        `when`(service.prepareFeedback(5)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
+        `when`(service.prepareFeedback(5, true)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
         val revision = revision(5, ReviewStatus.PENDING)
 
         state.send(revision)
         await { state.sendTarget(1) != null }
         assertThat(state.sendTarget(1)!!.candidates.map { it.astrolabeSessionId }).containsExactly("s2")
-        verify(service, never()).prepareFeedback(5)
+        verify(service, never()).prepareFeedback(5, true)
 
         state.sendTo(revision, "s2")
 
@@ -495,7 +497,7 @@ class WebStateTest {
 
     @Test
     fun `sending to a new session starts one and binds it`() {
-        `when`(service.prepareFeedback(5)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
+        `when`(service.prepareFeedback(5, true)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
 
         state.sendTo(revision(5, ReviewStatus.PENDING), null)
 
@@ -506,7 +508,7 @@ class WebStateTest {
 
     @Test
     fun `the chooser offers the project teams and a new session starts with the chosen team`() {
-        `when`(service.prepareFeedback(5)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
+        `when`(service.prepareFeedback(5, true)).thenReturn(WebFeedback(Path.of("web.md"), "Read web.md"))
         val team = Team(1, "Dev team", emptyList())
         val teams = CopyOnWriteArrayList<Team?>()
         val withTeams = WebState(service, { host }, { _, _ -> }, { _, chosen, _, _, onStarted -> teams += chosen; onStarted("new-session") }, { liveSessions }, scope, { errors += it }, reviews, { _, _ -> }, { }, teamOptions = { TeamOptions(listOf(team), team) })
@@ -530,7 +532,7 @@ class WebStateTest {
         state.send(revision(5, ReviewStatus.PENDING, "gone"))
 
         await { state.sendTarget(1) != null }
-        verify(service, never()).prepareFeedback(5)
+        verify(service, never()).prepareFeedback(5, true)
         assertThat(enqueued).isEmpty()
     }
 
@@ -1015,14 +1017,12 @@ class WebStateTest {
     }
 
     @Test
-    fun `deleting an item cancels its pending shot and then clears the selection`() = kotlinx.coroutines.test.runTest {
+    fun `deleting an item clears the selection`() = kotlinx.coroutines.test.runTest {
         val local = deterministic(this)
         val view = local.view(1)
         view.selectedItemId = 7
-        view.annotations.shots.mark(7)
 
         local.delete(view, item(7))
-        assertThat(view.annotations.shots.isEmpty()).isTrue()
         testScheduler.runCurrent()
 
         assertThat(view.selectedItemId).isNull()

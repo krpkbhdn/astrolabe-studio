@@ -84,6 +84,12 @@ C.api('selectionBox', function (reqId) { send({ type: 'selectionBox', reqId: req
 C.api('hitMark', function (reqId, x, y) { send({ type: 'markHit', reqId: reqId, id: callC('markHit', null, x, y) }); });
 C.api('intersectingMarks', function (reqId, spec) { send({ type: 'marksIntersect', reqId: reqId, ids: callC('intersectingMarks', [], spec) }); });
 C.api('markBoxes', function (reqId, ids) { send({ type: 'markBoxes', reqId: reqId, boxes: callC('markBoxes', [], ids) }); });
+// two frames: the shapes layer's rAF queued earlier draws the mark in the first, the second runs after that frame was committed
+C.api('markBoxesRendered', function (reqId, ids) {
+  W.requestAnimationFrame(function () {
+    W.requestAnimationFrame(function () { send({ type: 'markBoxes', reqId: reqId, boxes: callC('markBoxes', [], ids) }); });
+  });
+});
 C.api('stats', function () { return JSON.parse(JSON.stringify(C.stats)); });
 C.api('resolveSelector', C.resolveSelector);   // additive: lets the host/tests resolve a selector string
 

@@ -191,6 +191,10 @@ class WebReviewRepository {
         jdbc.sql("UPDATE web_review_item SET screenshot_file = ? WHERE id = ?").param(file).param(itemId).update();
     }
 
+    void clearScreenshots(long revisionId) {
+        jdbc.sql("UPDATE web_review_item SET screenshot_file = NULL WHERE revision_id = ?").param(revisionId).update();
+    }
+
     boolean deleteItem(long itemId) {
         return jdbc.sql("DELETE FROM web_review_item WHERE id = ?").param(itemId).update() > 0;
     }

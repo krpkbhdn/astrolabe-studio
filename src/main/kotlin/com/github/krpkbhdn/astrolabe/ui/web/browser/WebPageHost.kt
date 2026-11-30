@@ -51,9 +51,6 @@ interface WebPageHost : AutoCloseable {
     /** A hidden page stops painting and publishing frames; showing it again forces a fresh frame. */
     fun setHidden(hidden: Boolean)
 
-    /** While frozen the displayed frame stays the last one presented; always release it in a finally block. A closed host ignores it. */
-    fun freezeFrame(frozen: Boolean)
-
     /** awtId = java.awt.event.MouseEvent id (PRESSED/RELEASED/MOVED/DRAGGED/ENTERED/EXITED), coordinates in DIPs. */
     fun mouse(awtId: Int, xDip: Int, yDip: Int, button: Int, clickCount: Int, modifiers: Int)
 
@@ -65,7 +62,10 @@ interface WebPageHost : AutoCloseable {
     fun runScript(js: String)
 
     /** PNG of a rectangle (DIPs) cropped from the last frame, or null if no frame/rect outside. */
-    fun capture(xDip: Int, yDip: Int, widthDip: Int, heightDip: Int): ByteArray?
+    fun capture(xDip: Int, yDip: Int, widthDip: Int, heightDip: Int, fit: ShotFit? = null): ByteArray?
+
+    /** Forces a new paint, so [frame] gets a newer `version`. */
+    fun requestPaint()
 
     /** A protocol screenshot without the inspector overlay, or null on failure. Blocking: IO threads only, never the CEF thread or EDT. */
     fun screenshot(area: ShotArea, limits: ShotLimits): PageShot?

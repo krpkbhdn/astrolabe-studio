@@ -81,8 +81,8 @@ class WebViewPoolTest {
     }
 
     @Test
-    fun `a browser with screenshots still to take is never evicted or closed as idle`() {
-        open(1).annotations.shots.mark(7)
+    fun `a browser with a screenshot in flight is never evicted or closed as idle`() {
+        open(1).annotations.shotJobs += kotlinx.coroutines.CompletableDeferred<Unit>()
         open(2)
 
         open(3)

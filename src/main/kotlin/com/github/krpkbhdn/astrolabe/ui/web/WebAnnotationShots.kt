@@ -1,150 +1,120 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
-import com.github.krpkbhdn.astrolabe.ui.web.browser.PageScroll
-import com.github.krpkbhdn.astrolabe.ui.web.browser.ShotArea
-import com.github.krpkbhdn.astrolabe.ui.web.browser.ShotLimits
-import com.github.krpkbhdn.astrolabe.web.WebItem
+import com.github.krpkbhdn.astrolabe.ui.web.browser.ShotFit
 import com.github.krpkbhdn.astrolabe.web.WebReviewService
-import com.github.krpkbhdn.astrolabe.web.WebShotAnnotator
+import com.github.krpkbhdn.astrolabe.web.WebShotSettings
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 
 private val LOG = LoggerFactory.getLogger(WebAnnotationShots::class.java)
-private const val FLUSH_TIMEOUT_MILLIS = 3_000L
-private const val SHOOTABLE_WAIT_MILLIS = 300L
-private const val SHOOTABLE_TRIES = 10
-
-/** The page's boxes of a selection and the scroll they were measured at, taken while the selection still stood. */
-internal class SelectionShot(val reply: InspectorMessage.CaptureBoxes?, val scroll: PageScroll?)
+private const val SHOOTABLE_POLL_MILLIS = 50L
 
 /**
- * The ONE queue of annotated shots per browser: a capture at a time, started only while no gesture or placement is under way, and it
- * never touches the input or any observable state (`view.shooting` stays for the user's own captures) and freezes the shown frame meanwhile. Nothing here raises a notice: the item is already
- * saved, so a miss is logged by class only and the caller decides (a send reports it once).
+ * Eager annotated shots: the frame the app already shows is cropped around a mark right after the page has drawn it (the page's
+ * two-frame answer, then a forced paint), so nothing is hidden, frozen or re-captured. One shot at a time per browser; a miss writes no
+ * file and is logged by class only, the caller decides (a send reports shotless items once, see [MissingShots]).
  */
 internal class WebAnnotationShots(
     private val service: WebReviewService,
-    private val limits: () -> ShotLimits,
+    private val settings: () -> WebShotSettings,
+    private val scope: CoroutineScope,
     private val ioContext: CoroutineContext,
     private val canShoot: (WebView) -> Boolean,
+    private val attach: () -> Boolean,
 ) {
-    private suspend fun capturing(view: WebView, work: suspend () -> ShotOutcome): ShotOutcome = view.annotations.shotLock.withLock {
-        if (!awaitShootable(view)) return@withLock ShotOutcome.BUSY
-        view.annotationShot = true
-        view.host.freezeFrame(true)   // the overlay is hidden for the capture: the user keeps seeing the frame from before it
-        try {
-            work()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RuntimeException) {
-            LOG.warn("Annotated screenshot failed: {}", e.javaClass.simpleName)
-            ShotOutcome.FAILED
-        } finally {
-            view.host.freezeFrame(false)
-            view.annotationShot = false
+    /** The shot of a saved or merged mark, started in the background and tracked until it ends. */
+    fun shootMark(view: WebView, itemId: Long) {
+        if (!attach()) return
+        launchShot(view) {
+            ioContext.io { service.clearScreenshot(itemId) }   // a merged mark's old crop (even one saved late) must not stand in for the new one
+            val reply = askPage<InspectorMessage.MarkBoxes>(view) { InspectorBridge.markBoxesRenderedScript(it, listOf(itemId)) } ?: return@launchShot
+            val rect = reply.boxes.firstOrNull { it.id == itemId }?.rect ?: return@launchShot
+            take(view, itemId, listOf(CssRect(rect.x, rect.y, rect.w, rect.h)))
         }
     }
 
-    private suspend fun awaitShootable(view: WebView): Boolean {
-        val a = view.annotations
-        repeat(SHOOTABLE_TRIES) {
-            if (canShoot(view) && a.gesture == null && a.drawing.isEmpty) return true
-            delay(SHOOTABLE_WAIT_MILLIS)
+    /** The shot of a just saved SELECTION item, finished before the caller clears the selection whose outlines and badges are in the frame. */
+    suspend fun shootSelection(view: WebView, itemId: Long) {
+        startSelectionShot(view, itemId)?.join()
+    }
+
+    /** Starts the selection shot without waiting, so the caller can end its own busy state while the shot is tracked in [shotJobs]. */
+    fun startSelectionShot(view: WebView, itemId: Long): Job? {
+        if (!attach()) return null
+        return launchShot(view) {
+            val reply = askPage<InspectorMessage.CaptureBoxes>(view) { InspectorBridge.captureBoxes(it) } ?: return@launchShot
+            take(view, itemId, AnnotatedCapture.boxes(reply))
         }
-        return false
     }
 
-    /** A selection item is photographed with the boxes taken while its selection stood, moved by whatever the page scrolled since; no boxes in view is a skip, not an error. */
-    suspend fun attach(view: WebView, item: WebItem, shot: SelectionShot): ShotOutcome = capturing(view) {
-        val reply = shot.reply ?: return@capturing ShotOutcome.FAILED
-        val layout = view.layout ?: return@capturing ShotOutcome.SKIPPED
-        val now = ioContext.io { view.host.scrollOffset() } ?: return@capturing ShotOutcome.FAILED
-        val moved = shot.scroll?.let { AnnotatedCapture.shifted(reply, it.x - now.x, it.y - now.y) } ?: reply
-        val region = AnnotatedCapture.region(AnnotatedCapture.boxes(moved), layout.widthCss, layout.heightCss) ?: return@capturing ShotOutcome.SKIPPED
-        val png = ioContext.io { shoot(view, region) { AnnotatedCapture.drawn(moved) } } ?: return@capturing ShotOutcome.FAILED
-        ioContext.io { service.saveScreenshot(item.id(), png) }
-        ShotOutcome.SAVED
+    /** Waits for the shots in flight, at most [timeoutMillis]; a send reads the items only afterwards. */
+    suspend fun awaitInFlight(view: WebView, timeoutMillis: Long) {
+        withTimeoutOrNull(timeoutMillis) { view.annotations.shotJobs.toList().joinAll() }
     }
 
-    /**
-     * One query for every item's box and ONE viewport capture, from which each item's region is cut; an item whose region the capture does not
-     * cover (cut by the size limits) gets its own capture. Outcomes are written into [outcomes]; an item left FAILED had no box or shot.
-     */
-    private suspend fun shootAll(view: WebView, ids: List<Long>, outcomes: MutableMap<Long, ShotOutcome>) {
-        val items = ids.mapNotNull { id -> view.pageItems.firstOrNull { it.id() == id } }   // an id not on the page is alive elsewhere: the caller counts it missing
-        ids.filter { id -> items.none { it.id() == id } }.forEach { outcomes[it] = ShotOutcome.SKIPPED }
-        val layout = view.layout
-        if (items.isEmpty() || layout == null) return
-        val reply = askPage<InspectorMessage.MarkBoxes>(view) { InspectorBridge.markBoxes(it, items.map { item -> item.id() }) } ?: return
-        val boxes = HashMap<Long, CssRect>()
-        val regions = LinkedHashMap<Long, CssRect>()
-        items.forEach { item ->
-            val box = reply.boxes.firstOrNull { it.id == item.id() }?.rect?.let { CssRect(it.x, it.y, it.w, it.h) }
-            val region = box?.let { AnnotatedCapture.region(listOf(it), layout.widthCss, layout.heightCss) }
-            if (box != null && region != null) {
-                boxes[item.id()] = box
-                regions[item.id()] = region
-            } else {
-                outcomes[item.id()] = ShotOutcome.SKIPPED   // scrolled out of view
+    private fun launchShot(view: WebView, work: suspend () -> Unit): Job {
+        val jobs = view.annotations.shotJobs
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                view.annotations.shotLock.withLock { work() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                LOG.warn("Annotated screenshot failed: {}", e.javaClass.simpleName)
             }
         }
-        if (regions.isEmpty()) return
-        val scroll = ioContext.io { view.host.scrollOffset() } ?: return
-        val whole = ShotArea.Region(0.0, 0.0, layout.widthCss.toDouble(), layout.heightCss.toDouble(), scroll)
-        val shot = ioContext.io { view.host.screenshot(whole, limits()) } ?: return
-        val crops = ShotCrops.plan(regions, shot.cssWidth, shot.cssHeight, shot.widthPx, shot.heightPx)
-        regions.forEach { (id, region) ->
-            val item = items.first { it.id() == id }
-            val box = boxes.getValue(id)
-            val png = ioContext.io {
-                val crop = crops[id]
-                val cropped = crop?.let { c -> ShotCrops.cut(shot.bytes, c)?.let { WebShotAnnotator.annotate(it, WebShotAnnotator.Region(c.css.x, c.css.y, c.css.width, c.css.height), AnnotatedCapture.drawnMarks(item.shapes(), scroll.x, scroll.y, box)) } }
-                cropped ?: shoot(view, region) { AnnotatedCapture.drawnMarks(item.shapes(), it.x, it.y, box) }
-            } ?: return@forEach
-            ioContext.io { service.saveScreenshot(id, png) }
-            outcomes[id] = ShotOutcome.SAVED
-        }
+        jobs += job
+        job.invokeOnCompletion { jobs -= job }
+        job.start()
+        return job
     }
 
     /**
-     * Takes the annotated screenshot of every item changed since its last one in one capture session and within a bound. An item deleted or
-     * merged away needs none; one that is alive but not on the current page, or scrolled out, is missing. Returns the outcomes of the missing
-     * ones, which stay pending for the next send.
+     * Crops the shown frame around [boxes] once it is newer than the page's answer; no region, no newer frame, a busy user capture, a page that
+     * scrolled since the answer or one that is no longer shootable when the crop is taken (or after it) means no file.
      */
-    suspend fun flush(view: WebView): List<ShotOutcome> {
-        val a = view.annotations
-        val dirty = a.shots.take()
-        if (dirty.isEmpty()) return emptyList()
-        val outcomes = LinkedHashMap<Long, ShotOutcome>()
-        aliveAmong(view, dirty).forEach { outcomes[it] = ShotOutcome.FAILED }   // until each one is done, a timeout counts it as missing
-        val ids = outcomes.keys.toList()
-        withTimeoutOrNull(FLUSH_TIMEOUT_MILLIS) {
-            if (capturing(view) { shootAll(view, ids, outcomes); ShotOutcome.SAVED } == ShotOutcome.BUSY) ids.forEach { outcomes[it] = ShotOutcome.BUSY }
-        }
-        val missing = outcomes.filterValues { it != ShotOutcome.SAVED }
-        missing.keys.forEach(a.shots::mark)
-        return missing.values.toList()
+    private suspend fun take(view: WebView, itemId: Long, boxes: List<CssRect>) {
+        val layout = view.layout ?: return
+        val region = AnnotatedCapture.region(boxes, layout.widthCss, layout.heightCss) ?: return
+        val scrollAtAnswer = ioContext.io { view.host.scrollOffset() }
+        val wait = settings().frameWait().toMillis()
+        if (!awaitShootable(view, wait) || !awaitFreshFrame(view, wait)) return
+        val fit = settings().let { ShotFit(it.shortSide(), it.longSide()) }
+        val png = ioContext.io {
+            val scrollNow = view.host.scrollOffset()
+            val moved = scrollAtAnswer != null && scrollNow != null && scrollAtAnswer != scrollNow
+            // the user capture may have started during the frame wait; its hidden overlay would be missing from the crop
+            if (moved || !shootable(view)) return@io null
+            view.host.capture(floor(region.x).toInt(), floor(region.y).toInt(), max(1, ceil(region.width).toInt()), max(1, ceil(region.height).toInt()), fit)
+        } ?: return
+        if (!shootable(view)) return   // one that started during the capture itself
+        ioContext.io { service.saveScreenshot(itemId, png) }
     }
 
-    /** Alive = still an item of the revision, wherever it is shown; a lookup that fails treats every id as alive, so nothing is lost silently. */
-    private suspend fun aliveAmong(view: WebView, ids: List<Long>): List<Long> = try {
-        val alive = ioContext.io { service.allItems(service.currentRevision(view.projectId).id()) }.map { it.id() }.toSet()
-        ids.filter { it in alive }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: RuntimeException) {
-        LOG.warn("Could not list the items before the send: {}", e.javaClass.simpleName)
-        ids
-    }
+    private fun shootable(view: WebView) = view.shown && canShoot(view)
 
-    /** Photographs [region] (the overlay is hidden by the host) and draws the marks [drawn] picks for the current scroll onto it; blocking, IO threads only. */
-    private fun shoot(view: WebView, region: CssRect, drawn: (PageScroll) -> List<WebShotAnnotator.Drawn>): ByteArray? {
-        val scroll = view.host.scrollOffset() ?: return null
-        val shot = view.host.screenshot(ShotArea.Region(region.x, region.y, region.width, region.height, scroll), limits()) ?: return null
-        return WebShotAnnotator.annotate(shot.bytes, WebShotAnnotator.Region(region.x, region.y, shot.cssWidth, shot.cssHeight), drawn(scroll))
+    /** A user capture (DevTools, overlay hidden) or a hidden page has no marks in its frame: wait for it to end, bounded. */
+    private suspend fun awaitShootable(view: WebView, waitMillis: Long): Boolean = withTimeoutOrNull(waitMillis) {
+        while (!shootable(view)) delay(SHOOTABLE_POLL_MILLIS)
+        true
+    } == true
+
+    private suspend fun awaitFreshFrame(view: WebView, waitMillis: Long): Boolean {
+        val before = view.host.frame.value?.version ?: return false
+        view.host.requestPaint()
+        return withTimeoutOrNull(waitMillis) { view.host.frame.first { (it?.version ?: before) > before } } != null
     }
 }

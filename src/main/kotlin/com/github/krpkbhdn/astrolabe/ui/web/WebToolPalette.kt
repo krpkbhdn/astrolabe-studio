@@ -41,6 +41,8 @@ fun WebToolPalette(
     screenshotBusy: Boolean,
     selectionCount: Int,
     onComment: () -> Unit,
+    attachShots: Boolean,
+    onToggleAttachShots: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
@@ -65,6 +67,8 @@ fun WebToolPalette(
                 tooltip = "Lock page - the page ignores the mouse, the inspector still works", active = locked,
             )
             ScreenshotButton(screenshotEntries, enabled && !screenshotBusy, active = screenshotBusy)
+            Divider()
+            IconButton(Icons.Image, onToggleAttachShots, tooltip = WebToolPaletteModel.attachTooltip(attachShots), active = attachShots)
             if (selectionCount > 0) {
                 Divider()
                 AppButton("Comment ($selectionCount)", onComment, icon = Icons.Message, compact = true, shape = RoundedCornerShape(Radius.sm + 1.dp))

@@ -32,6 +32,8 @@ internal class WebDelivery(
     private val scope: CoroutineScope,
     private val reportError: (String) -> Unit,
     private val teamOptions: (projectId: Long) -> TeamOptions = { TeamOptions.NONE },
+    /** False while screenshots are switched off: the feedback then carries none. */
+    private val includeShots: () -> Boolean = { true },
     /** Settles what the page still owes the revision (comments, annotated screenshots) before the feedback is read. */
     private val flush: suspend (projectId: Long) -> Unit = {},
 ) {
@@ -92,7 +94,7 @@ internal class WebDelivery(
             return
         }
         flush(revision.projectId())
-        val feedback = io { service.prepareFeedback(revision.id()) }
+        val feedback = io { service.prepareFeedback(revision.id(), includeShots()) }
         if (astrolabeSessionId != null) {
             io { service.bindSession(revision.id(), astrolabeSessionId) }
             enqueue(astrolabeSessionId, feedback.prompt())

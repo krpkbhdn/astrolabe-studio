@@ -2,6 +2,7 @@ package com.github.krpkbhdn.astrolabe.ui.web
 
 import com.github.krpkbhdn.astrolabe.ui.state.io
 import com.github.krpkbhdn.astrolabe.ui.state.runGuarded
+import com.github.krpkbhdn.astrolabe.ui.web.browser.ShotFit
 import com.github.krpkbhdn.astrolabe.web.WebItem
 import com.github.krpkbhdn.astrolabe.web.WebReviewService
 import kotlin.math.ceil
@@ -18,6 +19,7 @@ internal class WebDrafts(
     private val service: WebReviewService,
     private val scope: CoroutineScope,
     private val reportError: (String) -> Unit,
+    private val attachShots: () -> Boolean = { true },
 ) {
     fun editStyle(view: WebView, property: String, value: String) {
         view.edits[property] = value
@@ -89,11 +91,12 @@ internal class WebDrafts(
     /** Taken when the element is picked, so it matches what the user saw even if the page scrolls before saving. */
     fun captureAtPick(view: WebView, target: ElementTarget) {
         view.pickViewport = view.currentViewport()
-        val area = target.viewportRect ?: return
+        val area = target.viewportRect?.takeIf { attachShots() } ?: return
         val generation = view.draftGeneration
         scope.launch {
             val png = try {
-                io { view.host.capture(area.x.roundToInt(), area.y.roundToInt(), max(1, ceil(area.w).toInt()), max(1, ceil(area.h).toInt())) }
+                val fit = service.shotSettings().let { ShotFit(it.shortSide(), it.longSide()) }
+                io { view.host.capture(area.x.roundToInt(), area.y.roundToInt(), max(1, ceil(area.w).toInt()), max(1, ceil(area.h).toInt()), fit) }
             } catch (e: RuntimeException) {
                 log.warn("Element screenshot failed: {}", e.javaClass.simpleName)
                 null

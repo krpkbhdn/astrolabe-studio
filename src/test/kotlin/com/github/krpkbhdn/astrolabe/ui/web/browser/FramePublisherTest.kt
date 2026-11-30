@@ -62,34 +62,6 @@ class FramePublisherTest {
         assertThat(published).isEmpty()
     }
 
-    @Test
-    fun paints_are_dropped_while_frozen_and_flow_again_once_released() {
-        paint(1)
-        publisher.frozen = true
-        clock += INTERVAL * 2
-        paint(2)
-        runScheduledFlushes()
-
-        assertThat(published).hasSize(1)
-
-        publisher.frozen = false
-        paint(3)
-
-        assertThat(published).hasSize(2)
-    }
-
-    @Test
-    fun a_flush_scheduled_before_the_freeze_publishes_nothing() {
-        paint(1)
-        clock += 1
-        paint(2)
-        publisher.frozen = true
-        clock += INTERVAL
-        runScheduledFlushes()
-
-        assertThat(published).hasSize(1)
-    }
-
     private companion object {
         const val INTERVAL = 50_000_000L
     }

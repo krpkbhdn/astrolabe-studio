@@ -85,6 +85,8 @@ class InspectorBridgeTest {
         assertThat(InspectorBridge.hitMark("r", 1.0, 2.0)).contains("""hitMark("r",1.0,2.0)""")
         assertThat(InspectorBridge.setSelectedMarks(listOf(3L, 4L))).contains("setSelectedMarks([3,4])")
         assertThat(InspectorBridge.markBoxes("r", listOf(3L))).contains("""markBoxes("r",[3])""")
+        assertThat(InspectorBridge.markBoxesRenderedScript("r", listOf(3L, 4L))).contains("""markBoxesRendered("r",[3,4])""")
+        assertThat(InspectorBridge.markBoxesRenderedScript("a\"</script>", listOf(1L))).doesNotContain("</", "\n")
         assertThat(InspectorBridge.intersectingMarks("r", "RECT", listOf(PointDto(1.0, 2.0)), 3.0))
             .contains("""intersectingMarks("r",{"type":"RECT","points":[{"x":1.0,"y":2.0}],"width":3.0})""")
     }

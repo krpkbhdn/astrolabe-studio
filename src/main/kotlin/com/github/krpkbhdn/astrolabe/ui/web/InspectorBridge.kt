@@ -122,6 +122,9 @@ object InspectorBridge {
     /** Asks for the current viewport boxes of the saved marks; the answer is a `markBoxes` message with the same [reqId]. */
     fun markBoxes(reqId: String, ids: List<Long>): String = call("markBoxes", reqId, ids)
 
+    /** Like [markBoxes], but the page answers (as a `markBoxes` message) only after two animation frames, when its frame holds the just-saved mark. */
+    fun markBoxesRenderedScript(reqId: String, ids: List<Long>): String = call("markBoxesRendered", reqId, ids)
+
     /** Asks for the current viewport box of the selected elements; the answer is a `selectionBox` message with the same [reqId]. */
     fun selectionBox(reqId: String): String = call("selectionBox", reqId)
 

@@ -38,6 +38,7 @@ data class UiSettings(
     val groupSessionsByProject: Boolean = false,
     val assistantStartup: AssistantStartup = AssistantStartup.ASK,
     val webHistory: HistoryModes = HistoryModes(),
+    val webAttachShots: Boolean = true,
     val uiScalePercent: Int = DEFAULT_SCALE_PERCENT,
     val fontScalePercent: Int = DEFAULT_SCALE_PERCENT,
     val voiceEnabled: Boolean = false,
@@ -85,6 +86,7 @@ private const val KEY_GROUP_SESSIONS = "sessions.group"
 private const val KEY_ASSISTANT_STARTUP = "assistant.startup"
 private const val KEY_WEB_HISTORY_SENT = "web.history.sent"
 private const val KEY_WEB_HISTORY_DONE = "web.history.done"
+private const val KEY_WEB_ATTACH_SHOTS = "web.attachShots"
 private const val KEY_UI_SCALE ="scale.ui.percent"
 private const val KEY_FONT_SCALE = "scale.font.percent"
 private const val KEY_VOICE_ENABLED = "voice.enabled"
@@ -139,6 +141,7 @@ class UiSettingsStore(private val file: Path?) {
             setProperty(KEY_ASSISTANT_STARTUP, settings.assistantStartup.name)
             setProperty(KEY_WEB_HISTORY_SENT, settings.webHistory.sent.name)
             setProperty(KEY_WEB_HISTORY_DONE, settings.webHistory.done.name)
+            setProperty(KEY_WEB_ATTACH_SHOTS, settings.webAttachShots.toString())
             setProperty(KEY_UI_SCALE, settings.uiScalePercent.toString())
             setProperty(KEY_FONT_SCALE, settings.fontScalePercent.toString())
             setProperty(KEY_VOICE_ENABLED, settings.voiceEnabled.toString())
@@ -189,6 +192,7 @@ class UiSettingsStore(private val file: Path?) {
                 sent = HistoryVisibility.entries.firstOrNull { it.name == props.getProperty(KEY_WEB_HISTORY_SENT) } ?: defaults.webHistory.sent,
                 done = HistoryVisibility.entries.firstOrNull { it.name == props.getProperty(KEY_WEB_HISTORY_DONE) } ?: defaults.webHistory.done,
             ),
+            webAttachShots = props.flag(KEY_WEB_ATTACH_SHOTS, defaults.webAttachShots),
             uiScalePercent = props.scalePercent(KEY_UI_SCALE, UiSettings.UI_SCALE_RANGE, defaults.uiScalePercent),
             fontScalePercent = props.scalePercent(KEY_FONT_SCALE, UiSettings.FONT_SCALE_RANGE, defaults.fontScalePercent),
             voiceEnabled = props.flag(KEY_VOICE_ENABLED, defaults.voiceEnabled),

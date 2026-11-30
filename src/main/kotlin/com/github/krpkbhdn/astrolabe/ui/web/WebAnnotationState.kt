@@ -68,8 +68,9 @@ class AnnotationState {
 
     /** Marks whose delete is pending or done: a comment write still queued for one is skipped, never reported. Ids are never reused; an id leaves the set only when its delete failed. */
     internal val deletedMarks: MutableSet<Long> = ConcurrentHashMap.newKeySet()
-    /** Items whose shapes changed since their last annotated screenshot; shot once when the feedback is sent. */
-    internal val shots = ShotTracker()
+    /** Shots being taken (marks and selections); a send waits for them and the pool never evicts a browser that has one. */
+    internal val shotJobs: MutableSet<Job> = ConcurrentHashMap.newKeySet()
+    internal val shotsInFlight: Boolean get() = shotJobs.any { it.isActive }
 
     /** The latest mark's visible box in page css px, kept fresh while its chip shows (scroll, resize); null = unknown or scrolled out, the chip hides. */
     internal var chipBox by mutableStateOf<Rect?>(null)
@@ -117,6 +118,7 @@ class AnnotationState {
     /** The browser is closing: stops the box poll and cancels every page query still awaited. */
     internal fun dispose() {
         reset()
+        shotJobs.forEach { it.cancel() }
         markWaiters.values.forEach { it.cancel() }
         markWaiters.clear()
     }

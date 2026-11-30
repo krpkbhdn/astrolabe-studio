@@ -201,6 +201,8 @@ class AppState(
     ).also {
         it.history = settings.webHistory
         it.onHistoryChange = prefs::setWebHistory
+        it.chooseAttachShots(settings.webAttachShots)
+        it.onAttachShotsChange = prefs::setWebAttachShots
     }
     val extensions = ExtensionStates(backend, scope, { confirm = it }, notifications, environment)
     val author = AuthorProfileState(

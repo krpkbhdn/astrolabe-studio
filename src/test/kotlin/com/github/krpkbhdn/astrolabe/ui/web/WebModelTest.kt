@@ -1,5 +1,7 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
+import com.github.krpkbhdn.astrolabe.web.WebItem
+import com.github.krpkbhdn.astrolabe.web.WebItemStatus
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
@@ -52,6 +54,26 @@ class WebModelTest {
         assertThat(StyleDiff.formatSides(CssSides("1px", "1px", "1px", "1px"))).isEqualTo("1px")
         assertThat(StyleDiff.formatSides(CssSides("1px", "2px", "3px", "2px"))).isEqualTo("1px 2px 3px")
         assertThat(StyleDiff.formatSides(CssSides("1px", "2px", "3px", "4px"))).isEqualTo("1px 2px 3px 4px")
+    }
+
+    @Test
+    fun shotBudgetWarnsOnlyAboveTheLimit() {
+        assertThat(ShotBudget.warning(50, 50)).isNull()
+        assertThat(ShotBudget.warning(51, 50)).startsWith("51 screenshots")
+    }
+
+    @Test
+    fun shotBudgetCountsOpenItemsWithAShot() {
+        fun item(status: WebItemStatus, shot: String?) = WebItem(1, 1, 1, 1, null, "", emptyList(), status, shot, null)
+        val items = listOf(item(WebItemStatus.OPEN, "a.png"), item(WebItemStatus.OPEN, null), item(WebItemStatus.SENT, "b.png"))
+        assertThat(ShotBudget.count(items)).isEqualTo(1)
+    }
+
+    @Test
+    fun shotBudgetWarnsForFiftyOneOpenShotsButNotFifty() {
+        fun item(n: Int) = WebItem(n.toLong(), 1, 1, n, null, "", emptyList(), WebItemStatus.OPEN, "item-$n.png", null)
+        assertThat(ShotBudget.warning(ShotBudget.count((1..50).map(::item)), 50)).isNull()
+        assertThat(ShotBudget.warning(ShotBudget.count((1..51).map(::item)), 50)).isNotNull()
     }
 
     @Test

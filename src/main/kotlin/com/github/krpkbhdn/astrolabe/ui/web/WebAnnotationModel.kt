@@ -3,7 +3,6 @@ package com.github.krpkbhdn.astrolabe.ui.web
 import com.github.krpkbhdn.astrolabe.web.WebItem
 import com.github.krpkbhdn.astrolabe.web.WebItemKind
 import com.github.krpkbhdn.astrolabe.web.WebShape
-import com.github.krpkbhdn.astrolabe.web.WebShotAnnotator
 import kotlin.math.max
 import kotlin.math.min
 
@@ -132,20 +131,4 @@ internal object AnnotatedCapture {
         val bottom = min(viewHeight.toDouble(), boxes.maxOf { it.y + it.height } + MARGIN_CSS)
         return if (right - left < MIN_REGION_CSS || bottom - top < MIN_REGION_CSS) null else CssRect(left, top, right - left, bottom - top)
     }
-
-    /** A saved item's marks as drawn: document points shifted by the scroll into the viewport; a mark without document points (a ring) is outlined by the item's [box]. */
-    fun drawnMarks(shapes: List<WebShape>, scrollX: Double, scrollY: Double, box: CssRect): List<WebShotAnnotator.Drawn> {
-        val ring = WebShotAnnotator.Drawn.outline(box.x, box.y, box.width, box.height, 0)
-        return shapes.map { s ->
-            if (s.doc().isEmpty()) ring else WebShotAnnotator.Drawn(s.type(), s.doc().map { WebShape.Point(it.x() - scrollX, it.y() - scrollY) }, s.width(), 0)
-        }.distinct()
-    }
-
-    /** [reply] with every box moved by ([dx], [dy]): the boxes were measured at another scroll than the one the screenshot is taken at. */
-    fun shifted(reply: InspectorMessage.CaptureBoxes, dx: Double, dy: Double): InspectorMessage.CaptureBoxes =
-        reply.copy(targets = reply.targets.map { it.copy(rect = Rect(it.rect.x + dx, it.rect.y + dy, it.rect.w, it.rect.h)) })
-
-    /** A numbered outline per selected element. */
-    fun drawn(reply: InspectorMessage.CaptureBoxes): List<WebShotAnnotator.Drawn> =
-        reply.targets.map { WebShotAnnotator.Drawn.outline(it.rect.x, it.rect.y, it.rect.w, it.rect.h, it.number) }
 }

@@ -3,16 +3,17 @@ package com.github.krpkbhdn.astrolabe.ui.web
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import com.github.krpkbhdn.astrolabe.ui.state.runGuarded
-import com.github.krpkbhdn.astrolabe.ui.web.browser.ShotLimits
 import com.github.krpkbhdn.astrolabe.web.ElementAnchor
 import com.github.krpkbhdn.astrolabe.web.WebItem
 import com.github.krpkbhdn.astrolabe.web.WebItemKind
 import com.github.krpkbhdn.astrolabe.web.WebItemStatus
 import com.github.krpkbhdn.astrolabe.web.WebReviewService
 import com.github.krpkbhdn.astrolabe.web.WebShape
+import com.github.krpkbhdn.astrolabe.web.WebShotSettings
 import com.github.krpkbhdn.astrolabe.web.WebViewport
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -42,20 +43,21 @@ private class SelectionSnapshot(val text: String, val elements: List<ElementTarg
 /**
  * Drawing and selecting on the page: turns canvas gestures into marks anchored by the page and saved at once as DRAWING items (a mark
  * crossing saved ones joins the lowest-id one), selects and deletes saved marks, and saves a page selection as a SELECTION item. An
- * annotated screenshot is taken lazily, once per changed item when the feedback is sent (never per change; see [WebAnnotationShots]).
+ * annotated screenshot is cropped from the shown frame right after each placement (see [WebAnnotationShots]).
  * Service calls run on [ioContext], off the UI thread.
  */
 internal class WebAnnotations(
     private val service: WebReviewService,
-    limits: () -> ShotLimits,
+    settings: () -> WebShotSettings,
     private val scope: CoroutineScope,
     private val reportError: (String) -> Unit,
     private val stopPick: (WebView) -> Unit,
     canShoot: (WebView) -> Boolean,
     private val pushPins: (WebView) -> Unit,
+    private val attachShots: () -> Boolean = { true },
     private val ioContext: CoroutineContext = Dispatchers.IO,
 ) {
-    private val screenshots = WebAnnotationShots(service, limits, ioContext, canShoot)
+    private val screenshots = WebAnnotationShots(service, settings, scope, ioContext, canShoot, attachShots)
     private val comments = WebAnnotationComments(service, scope, ioContext, reportError)
 
     /** Switching tool ends a drag in progress and pick mode, which compete for the same clicks. */
@@ -191,10 +193,7 @@ internal class WebAnnotations(
         view.host.runScript(InspectorBridge.setSelectedMarks(listOf(id)))
     }
 
-    /** Items that no longer need an annotated screenshot (deleted elsewhere, e.g. from the items panel). */
-    fun cancelShots(view: WebView, ids: Collection<Long>) = ids.forEach(view.annotations.shots::cancel)
-
-    /** Delete on selected marks: removed without asking, screenshots pending for them are dropped. */
+    /** Delete on selected marks: removed without asking. */
     fun deleteMarks(view: WebView) {
         val a = view.annotations
         val ids = a.marks.filter { it in openItems(view) }.toSet()
@@ -207,7 +206,6 @@ internal class WebAnnotations(
             endChip(view)
         }
         clearMarks(view)
-        cancelShots(view, ids)
         a.deletedMarks += ids   // a comment write still queued for them is skipped
         if (view.selectedItemId in ids) view.selectedItemId = null
         scope.launch {
@@ -289,9 +287,7 @@ internal class WebAnnotations(
         }?.ids.orEmpty()
         val plan = MarkMerge.decide(shape, hits, candidates, service.annotationLimits().maxShapes())
         val (item, absorbed) = ioContext.io { persist(plan, view.projectId, url, title, shape, viewport) }
-        absorbed.forEach(a.shots::cancel)
         a.marks = a.marks - absorbed.toSet()
-        a.shots.mark(item.id())
         if (pageKeyOf(url) != view.pageKey) return   // the page changed meanwhile: the item belongs to the page left, its list reloads from the service
         val kept = view.pageItems.filter { it.id() !in absorbed }   // the saved item goes into the page's list from memory; no reload per mark
         view.pageItems = if (kept.any { it.id() == item.id() }) kept.map { if (it.id() == item.id()) item else it } else kept + item
@@ -299,6 +295,7 @@ internal class WebAnnotations(
         view.selectedItemId = item.id()
         selectPlaced(view, item.id())   // right after drawing the mark is selected: Delete removes it, the page outlines it
         if (a.gesture == null && a.chip !is ChipState.Input) showHint(view, item.id(), MarkBounds.of(request.type, request.points, request.width), fresh = true)
+        screenshots.shootMark(view, item.id())   // after the pins and the selection outline are pushed: the page answers once they are drawn
     }
 
     /** Blocking; the merge is one transaction, and a drawing that cannot take the union (sent, older revision, over a limit) leaves the mark an item of its own, never lost. */
@@ -533,6 +530,7 @@ internal class WebAnnotations(
         val viewport = view.currentViewport()
         a.saving = true
         scope.launch {
+            var holding = true   // the flag is released once, so a save started during the shot is never cleared by this one
             try {
                 var saved: WebItem? = null
                 runGuarded({ message -> restore(view, snapshot); reportError(message) }) {   // only a failed save brings the popover back
@@ -543,18 +541,18 @@ internal class WebAnnotations(
                 val item = saved ?: return@launch
                 runGuarded(reportError) {   // the item exists now: a failure here is reported once and never reopens the popover (a second save would duplicate it)
                     view.selectedItemId = item.id()
-                    val shot = try {   // while the selection still stands: the page forgets it in clearSelection
-                        SelectionShot(askPage<InspectorMessage.CaptureBoxes>(view) { InspectorBridge.captureBoxes(it) }, ioContext.io { view.host.scrollOffset() })
+                    // while the selection still stands: its outlines and badges are in the frame, the page forgets them in clearSelection
+                    val shot = screenshots.startSelectionShot(view, item.id())
+                    holding = false
+                    a.saving = false   // saved: the shot is tracked by its job, not by the save flag a send polls
+                    try {
+                        shot?.join()
                     } finally {
                         clearSelection(view)
                     }
-                    scope.launch {   // queued behind other shots; the next gesture never waits for it
-                        val outcome = screenshots.attach(view, item, shot)
-                        if (outcome == ShotOutcome.BUSY || outcome == ShotOutcome.FAILED) reportError(ShotOutcome.MISSING_NOTICE)   // never retried: the box is gone with the selection
-                    }
                 }
             } finally {
-                a.saving = false
+                if (holding) a.saving = false
             }
         }
     }
@@ -568,21 +566,28 @@ internal class WebAnnotations(
     }
 
     /**
-     * Before a send: the open comment is saved and the annotated screenshot of every item changed since its last one is taken now, so the
-     * agent never gets a stale or missing image; nothing changed means nothing to do. A shot that could not be taken stays pending for the
-     * next send. This is the only place that tells the user about a missing shot, once for the whole send.
+     * Before a send: the open comment is saved, the shots still in flight are awaited (bounded), and then the one notice is raised when
+     * screenshots are attached and an open drawing or selection has none. Nothing is shot here: every mark was photographed when placed.
      */
     suspend fun flush(view: WebView) {
         val a = view.annotations
-        val settled = withTimeoutOrNull(SETTLE_TIMEOUT_MILLIS) {
+        withTimeoutOrNull(SETTLE_TIMEOUT_MILLIS) {
             comments.drain(view)   // a queued comment write lands before the chip is closed, through the same chain
             endChip(view)   // a selection comment is saved as an item first
             comments.drain(view)
             while (a.saving) delay(SAVING_POLL_MILLIS)
             a.placeLock.withLock { }   // marks still being placed
-            true
         }
-        val missing = if (settled == null) listOf(ShotOutcome.FAILED).takeUnless { a.shots.isEmpty() }.orEmpty() else screenshots.flush(view)
-        ShotOutcome.sendNotice(missing)?.let(reportError)
+        if (!attachShots()) return
+        screenshots.awaitInFlight(view, SETTLE_TIMEOUT_MILLIS)
+        val items = try {
+            ioContext.io { service.findPendingRevision(view.projectId).map { service.allItems(it.id()) }.orElse(emptyList()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            LOG.warn("Could not list the items before the send: {}", e.javaClass.simpleName)
+            return
+        }
+        MissingShots.notice(items, attachOn = true)?.let(reportError)
     }
 }

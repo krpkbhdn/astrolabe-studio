@@ -97,14 +97,6 @@ class FakePageHost : WebPageHost {
         hiddenChanges += hidden
     }
 
-    /** Every [freezeFrame] call in order, and the current state. */
-    val freezes = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
-    val frozen: Boolean get() = freezes.lastOrNull() == true
-
-    override fun freezeFrame(frozen: Boolean) {
-        freezes += frozen
-    }
-
     override fun mouse(awtId: Int, xDip: Int, yDip: Int, button: Int, clickCount: Int, modifiers: Int) {
         mouseCalls += MouseCall(awtId, xDip, yDip, button, clickCount, modifiers)
     }
@@ -121,7 +113,28 @@ class FakePageHost : WebPageHost {
         scripts += js
     }
 
-    override fun capture(xDip: Int, yDip: Int, widthDip: Int, heightDip: Int): ByteArray? = captureResult
+    /** Every [capture] call as x, y, width, height, fit. */
+    val captureCalls = java.util.concurrent.CopyOnWriteArrayList<List<Any?>>()
+
+    override fun capture(xDip: Int, yDip: Int, widthDip: Int, heightDip: Int, fit: ShotFit?): ByteArray? {
+        captureCalls += listOf(xDip, yDip, widthDip, heightDip, fit)
+        duringCapture?.invoke()
+        return captureResult
+    }
+
+    /** Runs inside [capture], to model something that changes while the capture is under way. */
+    var duringCapture: (() -> Unit)? = null
+
+    /** False models a page that never paints again. */
+    var paintsOnRequest = true
+
+    /** Runs on every [requestPaint], to model a page that changes while the frame is awaited. */
+    var duringFrameRequest: (() -> Unit)? = null
+
+    override fun requestPaint() {
+        duringFrameRequest?.invoke()
+        if (paintsOnRequest) frame.value?.let { frame.value = BrowserFrame(it.bitmap, it.widthPx, it.heightPx, ++version, it.density) }
+    }
 
     var screenshotResult: PageShot? = null
     val screenshotCalls = java.util.concurrent.CopyOnWriteArrayList<ShotArea>()

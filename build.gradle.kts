@@ -15,7 +15,7 @@ plugins {
 }
 
 group = "com.github.krpkbhdn"
-version = "2.3.86"
+version = "2.3.87"
 
 java {
     toolchain {

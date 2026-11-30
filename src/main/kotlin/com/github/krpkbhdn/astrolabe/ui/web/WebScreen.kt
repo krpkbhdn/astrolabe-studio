@@ -115,6 +115,7 @@ fun WebScreen(projectId: Long, state: WebState, modifier: Modifier = Modifier) {
                     view.annotations.tool, { state.perform(view, WebAction.SelectTool(it)) }, !view.interaction, { state.perform(view, WebAction.ToggleLock) },
                     screenshotEntries(state.canShoot(view)) { state.perform(view, it) }, view.shooting || view.regionSelecting,
                     view.annotations.selectionCount, { state.perform(view, WebAction.CommentSelection) },
+                    state.attachShots, { state.chooseAttachShots(!state.attachShots) },
                     Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).absorbPointer()
                         .onPlaced { paletteBounds = Rect(it.positionInParent(), androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())) },
                     // tools need a loaded page, not a revision: the first mark creates the pending one

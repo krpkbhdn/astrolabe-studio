@@ -100,13 +100,6 @@ class WebAnnotationModelTest {
     }
 
     @Test
-    fun boxesMeasuredAtAnotherScrollAreMovedByTheDifference() {
-        val moved = AnnotatedCapture.shifted(boxes(listOf(InspectorMessage.BoxTarget(Rect(100.0, 100.0, 50.0, 40.0), 1))), 5.0, -30.0)
-        assertThat(moved.targets.single().rect).isEqualTo(Rect(105.0, 70.0, 50.0, 40.0))
-        assertThat(moved.targets.single().number).isEqualTo(1)
-    }
-
-    @Test
     fun aPenDragOfTwentyThousandMovesPreviewsTheWholeStrokeEachTime() {
         val wide = GestureRect(0f, 0f, 100_000f, 1_000f)
         var draft = GestureDraft(WebTool.PEN, GesturePoint(0f, 0f), stroke = StrokeDraft(GesturePoint(0f, 0f)))
@@ -120,12 +113,5 @@ class WebAnnotationModelTest {
     fun captureRegionIsNullWhenNothingIsInView() {
         assertThat(AnnotatedCapture.region(emptyList(), 800, 600)).isNull()
         assertThat(AnnotatedCapture.region(listOf(CssRect(0.0, 5000.0, 10.0, 10.0)), 800, 600)).isNull()
-    }
-
-    @Test
-    fun drawnTargetsKeepTheirNumbers() {
-        val drawn = AnnotatedCapture.drawn(boxes(listOf(InspectorMessage.BoxTarget(Rect(5.0, 5.0, 10.0, 10.0), 3))))
-        assertThat(drawn).hasSize(1)
-        assertThat(drawn[0].number()).isEqualTo(3)
     }
 }
