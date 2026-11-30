@@ -21,13 +21,21 @@ public record WebReviewProperties(@DefaultValue("600") int outerHtmlLimit,
                 "flex-direction", "gap"}) List<String> computedKeys,
         @DefaultValue("5242880") long maxScreenshotBytes, @DefaultValue("200") int maxItemsPerRevision,
         @DefaultValue("30d") Duration retention, @DefaultValue("3") int maxLiveBrowsers, @DefaultValue("10m") Duration idleBrowserTtl,
-        @DefaultValue("20s") Duration screenshotTimeout, @DefaultValue("200") int maxPagesPerProject) {
+        @DefaultValue("20s") Duration screenshotTimeout, @DefaultValue("200") int maxPagesPerProject,
+        @DefaultValue("20") int maxShapes, @DefaultValue("200") int maxTargets, @DefaultValue("10") int maxCovers,
+        @DefaultValue("512") int maxFreehandPoints, @DefaultValue("20") double maxRel, @DefaultValue("4000") int maxCommentChars) {
 
     private static final int DEFAULT_MAX_PAGES_PER_PROJECT = 200;
     private static final Duration DEFAULT_RETENTION = Duration.ofDays(30);
     /** Also the default of the browser host when it is opened without the configured value. */
-    public static final Duration DEFAULT_SCREENSHOT_TIMEOUT =Duration.ofSeconds(20);
+    public static final Duration DEFAULT_SCREENSHOT_TIMEOUT = Duration.ofSeconds(20);
     private static final int DEFAULT_MAX_LIVE_BROWSERS = 3;
+    private static final int DEFAULT_MAX_SHAPES = 20;
+    private static final int DEFAULT_MAX_TARGETS = 200;
+    private static final int DEFAULT_MAX_COVERS = 10;
+    private static final int DEFAULT_MAX_FREEHAND_POINTS = 512;
+    private static final double DEFAULT_MAX_REL = 20;
+    private static final int DEFAULT_MAX_COMMENT_CHARS = 4000;
     private static final Duration DEFAULT_IDLE_BROWSER_TTL = Duration.ofMinutes(10);
 
     @ConstructorBinding
@@ -40,12 +48,28 @@ public record WebReviewProperties(@DefaultValue("600") int outerHtmlLimit,
         positive("astrolabe.web-review.idle-browser-ttl", idleBrowserTtl);
         positive("astrolabe.web-review.screenshot-timeout", screenshotTimeout);
         positive("astrolabe.web-review.max-pages-per-project", maxPagesPerProject);
+        positive("astrolabe.web-review.max-shapes", maxShapes);
+        positive("astrolabe.web-review.max-targets", maxTargets);
+        positive("astrolabe.web-review.max-covers", maxCovers);
+        positive("astrolabe.web-review.max-freehand-points", maxFreehandPoints);
+        if (!(maxRel > 0)) {
+            throw new IllegalArgumentException("astrolabe.web-review.max-rel must be positive, got: " + maxRel);
+        }
+        positive("astrolabe.web-review.max-comment-chars", maxCommentChars);
         computedKeys = List.copyOf(computedKeys);
     }
 
     /** The limits with the default retention and browser settings. */
     public WebReviewProperties(int outerHtmlLimit, List<String> computedKeys, long maxScreenshotBytes, int maxItemsPerRevision) {
         this(outerHtmlLimit, computedKeys, maxScreenshotBytes, maxItemsPerRevision, DEFAULT_RETENTION, DEFAULT_MAX_LIVE_BROWSERS,
-                DEFAULT_IDLE_BROWSER_TTL, DEFAULT_SCREENSHOT_TIMEOUT, DEFAULT_MAX_PAGES_PER_PROJECT);
+                DEFAULT_IDLE_BROWSER_TTL, DEFAULT_SCREENSHOT_TIMEOUT, DEFAULT_MAX_PAGES_PER_PROJECT,
+                DEFAULT_MAX_SHAPES, DEFAULT_MAX_TARGETS, DEFAULT_MAX_COVERS, DEFAULT_MAX_FREEHAND_POINTS, DEFAULT_MAX_REL, DEFAULT_MAX_COMMENT_CHARS);
+    }
+
+    /** The 9-argument form with the default annotation limits. */
+    public WebReviewProperties(int outerHtmlLimit, List<String> computedKeys, long maxScreenshotBytes, int maxItemsPerRevision,
+                               Duration retention, int maxLiveBrowsers, Duration idleBrowserTtl, Duration screenshotTimeout, int maxPagesPerProject) {
+        this(outerHtmlLimit, computedKeys, maxScreenshotBytes, maxItemsPerRevision, retention, maxLiveBrowsers, idleBrowserTtl, screenshotTimeout,
+                maxPagesPerProject, DEFAULT_MAX_SHAPES, DEFAULT_MAX_TARGETS, DEFAULT_MAX_COVERS, DEFAULT_MAX_FREEHAND_POINTS, DEFAULT_MAX_REL, DEFAULT_MAX_COMMENT_CHARS);
     }
 }
