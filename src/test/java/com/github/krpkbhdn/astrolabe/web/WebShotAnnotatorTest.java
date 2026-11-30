@@ -3,6 +3,7 @@ package com.github.krpkbhdn.astrolabe.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.github.krpkbhdn.astrolabe.review.ReviewImageAnnotator;
 import com.github.krpkbhdn.astrolabe.web.WebShape.Point;
 import com.github.krpkbhdn.astrolabe.web.WebShotAnnotator.Drawn;
 import com.github.krpkbhdn.astrolabe.web.WebShotAnnotator.Region;
@@ -30,7 +31,7 @@ class WebShotAnnotatorTest {
 
     @Test
     void rejectsAnImageOverTheSideCapBeforeDecoding() throws IOException {
-        var wide = new BufferedImage(WebShotAnnotator.MAX_SIDE_PX + 1, 8, BufferedImage.TYPE_BYTE_BINARY);
+        var wide = new BufferedImage(ReviewImageAnnotator.MAX_IMAGE_SIDE_PX + 1, 8, BufferedImage.TYPE_BYTE_BINARY);
         var out = new ByteArrayOutputStream();
         ImageIO.write(wide, "png", out);
 

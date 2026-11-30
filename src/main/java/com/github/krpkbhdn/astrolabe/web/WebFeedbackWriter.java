@@ -22,16 +22,14 @@ import org.springframework.stereotype.Component;
 public class WebFeedbackWriter {
 
     private static final int MAX_FIELD_CHARS = 300;
-    private static final int MAX_COMMENT_CHARS = 1000;
+    private static final int MAX_DETAIL_CHARS = 1000;
     private static final String FENCE = "```";
     private static final String TRUNCATED = " ... [truncated]";
     private static final int MAX_LISTED_ELEMENTS = 50;
     private static final String SELECTOR_SEPARATOR = " > ";
     private static final String DRAWN_NOTE = " The screenshots show the user's drawings in red: analyse the marked area in detail and apply each"
-            + " comment to every listed element. An item without a comment is only a highlighted area: infer the intent from common review scenarios,"
-            + " a shape drawn over or crossing out an element means remove it, a ring, rectangle or ellipse around something means fix this area,"
-            + " an arrow means the element it points at, and a selection without a comment means the same fix for all of them;"
-            + " if the intent is ambiguous, say what you decided and why.";
+            + " comment to every listed element. For an item without a comment, act only when the intent is obvious from the marked area and the"
+            + " surrounding page; otherwise make no change for that item and ask the user what is meant.";
 
     private final WebReviewProperties properties;
 
@@ -81,17 +79,17 @@ public class WebFeedbackWriter {
             md.append("viewport: ").append(code(describe(item.viewport()), MAX_FIELD_CHARS)).append('\n');
         }
         if (!item.comment().isBlank()) {
-            md.append("comment: ").append(code(item.comment(), MAX_COMMENT_CHARS)).append('\n');
+            md.append("comment: ").append(code(item.comment(), properties.maxCommentChars())).append('\n');
         } else if (item.kind() != WebItemKind.ELEMENT) {
             md.append("comment: (none — decide from the marked area)\n");
         }
         if (!item.styleChanges().isEmpty()) {
             md.append("css: ").append(code(item.styleChanges().stream().map(c -> c.property() + " " + c.from() + " -> " + c.to())
-                    .collect(Collectors.joining("; ")), MAX_COMMENT_CHARS)).append('\n');
+                    .collect(Collectors.joining("; ")), MAX_DETAIL_CHARS)).append('\n');
         }
         var computed = ComputedStyleSummary.of(properties.computedKeys(), anchor.computed());
         if (!computed.isEmpty()) {
-            md.append("computed: ").append(code(computed, MAX_COMMENT_CHARS)).append('\n');
+            md.append("computed: ").append(code(computed, MAX_DETAIL_CHARS)).append('\n');
         }
         if (item.kind() == WebItemKind.DRAWING) {
             item.shapes().forEach(shape -> appendShape(md, shape));

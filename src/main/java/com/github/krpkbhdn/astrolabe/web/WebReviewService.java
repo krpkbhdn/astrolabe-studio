@@ -33,6 +33,7 @@ public class WebReviewService {
     private final WebReviewRepository repository;
     private final TransactionTemplate transaction;
     private final WebReviewProperties properties;
+    private final AnnotationValidator validator;
     private final WebScreenshotStore screenshots;
     private final WebFeedbackWriter feedbackWriter;
     private final ChangeListeners listeners = new ChangeListeners("Web review");
@@ -43,6 +44,7 @@ public class WebReviewService {
         this.repository = new WebReviewRepository(jdbc);
         this.transaction = transaction;
         this.properties = properties;
+        this.validator = new AnnotationValidator(properties);
         this.screenshots = screenshots;
         this.feedbackWriter = feedbackWriter;
     }
@@ -53,7 +55,7 @@ public class WebReviewService {
 
     /** The annotation limits the page editor must respect; read from the service so the UI never mirrors the constants. */
     public AnnotationLimits annotationLimits() {
-        return new AnnotationLimits(properties.maxShapes(), properties.maxCovers(), properties.maxTargets(), properties.maxFreehandPoints());
+        return validator.limits();
     }
 
     public Duration screenshotTimeout() {
@@ -128,7 +130,7 @@ public class WebReviewService {
     public WebItem addItem(long projectId, String url, String title, ElementAnchor anchor, String comment, List<StyleChange> changes,
             WebViewport viewport, WebItemKind kind, List<WebShape> shapes, List<ElementAnchor> targets) {
         requireContent(anchor, comment, changes);
-        requireAnnotation(kind, shapes, targets);
+        validator.requireAnnotation(kind, shapes, targets);
         var pageKey = PageKey.of(url);
         WebItem item;
         itemLock.lock();
@@ -165,7 +167,7 @@ public class WebReviewService {
      * @throws IllegalStateException when the item is not an OPEN DRAWING of a PENDING revision
      */
     public WebItem updateDrawing(long itemId, List<WebShape> shapes) {
-        requireAnnotation(WebItemKind.DRAWING, shapes, List.of());
+        validator.requireAnnotation(WebItemKind.DRAWING, shapes, List.of());
         itemLock.lock();
         try {
             var result = transaction.execute(status -> {
@@ -173,9 +175,8 @@ public class WebReviewService {
                 if (current.kind() != WebItemKind.DRAWING) {
                     throw new IllegalStateException("Only a drawing has shapes to replace.");
                 }
-                var ref = repository.itemRef(itemId).orElseThrow();
                 repository.updateShapes(itemId, shapes.get(0).anchor(), shapes);
-                return new Edited(repository.findItem(itemId).orElseThrow(), List.of(ref));
+                return new Edited(repository.findItem(itemId).orElseThrow(), List.of(refOf(current)));
             });
             dropScreenshots(result.refs());
             listeners.fire();
@@ -192,8 +193,8 @@ public class WebReviewService {
      * @throws IllegalStateException when the target is not editable or an absorbed item is not mergeable
      */
     public WebItem mergeDrawings(long targetId, List<WebShape> shapes, String comment, List<Long> absorbedIds) {
-        requireAnnotation(WebItemKind.DRAWING, shapes, List.of());
-        requireComment(comment);
+        validator.requireAnnotation(WebItemKind.DRAWING, shapes, List.of());
+        validator.requireComment(comment);
         if (absorbedIds == null || absorbedIds.stream().anyMatch(Objects::isNull) || absorbedIds.contains(targetId)) {
             throw new IllegalArgumentException("The absorbed items must be other items than the target.");
         }
@@ -205,13 +206,13 @@ public class WebReviewService {
                     throw new IllegalStateException("Only a drawing has shapes to replace.");
                 }
                 var refs = new ArrayList<ItemRef>();
-                refs.add(repository.itemRef(targetId).orElseThrow());
+                refs.add(refOf(target));
                 for (var absorbedId : new LinkedHashSet<>(absorbedIds)) {
                     var absorbed = repository.findItem(absorbedId).orElseThrow(() -> new IllegalStateException("Item not mergeable: " + absorbedId));
                     if (absorbed.status() != WebItemStatus.OPEN || absorbed.kind() != WebItemKind.DRAWING || absorbed.revisionId() != target.revisionId()) {
                         throw new IllegalStateException("Item not mergeable: " + absorbedId);
                     }
-                    refs.add(repository.itemRef(absorbedId).orElseThrow());
+                    refs.add(refOf(absorbed));
                     repository.deleteItem(absorbedId);
                 }
                 repository.updateShapes(targetId, shapes.get(0).anchor(), shapes);
@@ -235,7 +236,7 @@ public class WebReviewService {
      * @throws IllegalArgumentException for an unknown item or a null comment @throws IllegalStateException when the item is not editable
      */
     public WebItem updateComment(long itemId, String comment) {
-        requireComment(comment);
+        validator.requireComment(comment);
         var item = transaction.execute(status -> {
             if (requireEditable(itemId).kind() == WebItemKind.ELEMENT && comment.isBlank()) {
                 throw new IllegalArgumentException("An element item needs a comment.");
@@ -245,6 +246,11 @@ public class WebReviewService {
         });
         listeners.fire();
         return item;
+    }
+
+    private ItemRef refOf(WebItem item) {
+        var projectId = repository.findRevision(item.revisionId()).orElseThrow().projectId();
+        return new ItemRef(item.id(), item.revisionId(), projectId, item.n(), item.status());
     }
 
     private WebItem requireEditable(long itemId) {
@@ -288,29 +294,15 @@ public class WebReviewService {
         listeners.fire();
     }
 
-    public void deleteItem(long itemId) {
-        deleteChecked(null, itemId);
-    }
-
-    /** @throws IllegalArgumentException for an unknown item or one of another project @throws IllegalStateException when the item is not OPEN */
+    /** @throws IllegalArgumentException for an unknown item or one of another project; an item of any status can be deleted */
     public void deleteItem(long projectId, long itemId) {
-        deleteChecked(projectId, itemId);
-    }
-
-    private void deleteChecked(Long requiredProjectId, long itemId) {
         var deleted = false;
         itemLock.lock();
         try {
-            var ref = repository.itemRef(itemId);
-            if (requiredProjectId != null) {
-                var owned = ref.filter(r -> r.projectId() == requiredProjectId)
-                        .orElseThrow(() -> new IllegalArgumentException("Item not found in the project: " + itemId));
-                if (owned.status() != WebItemStatus.OPEN) {
-                    throw new IllegalStateException("Only an open item can be deleted here.");
-                }
-            }
-            if (ref.isPresent() && Boolean.TRUE.equals(transaction.execute(status -> repository.deleteItem(itemId)))) {
-                bestEffort(() -> screenshots.delete(ref.get().projectId(), ref.get().revisionId(), ref.get().n()));
+            var ref = repository.itemRef(itemId).filter(r -> r.projectId() == projectId)
+                    .orElseThrow(() -> new IllegalArgumentException("Item not found in the project: " + itemId));
+            if (Boolean.TRUE.equals(transaction.execute(status -> repository.deleteItem(itemId)))) {
+                bestEffort(() -> screenshots.delete(ref.projectId(), ref.revisionId(), ref.n()));
                 deleted = true;
             }
         } finally {
@@ -434,14 +426,6 @@ public class WebReviewService {
         }
     }
 
-    private boolean validCount(WebShape.Type type, int count) {
-        return switch (type) {
-            case RECT, ELLIPSE, ARROW -> count == 2;
-            case FREEHAND -> count >= 1 && count <= properties.maxFreehandPoints();
-            case RING -> count == 0;
-        };
-    }
-
     private void requireContent(ElementAnchor anchor, String comment, List<StyleChange> changes) {
         if (anchor == null) {
             throw new IllegalArgumentException("The item needs an element.");
@@ -449,50 +433,11 @@ public class WebReviewService {
         requireContent(comment, changes);
     }
 
-    private void requireAnnotation(WebItemKind kind, List<WebShape> shapes, List<ElementAnchor> targets) {
-        if (kind == null || shapes == null || targets == null || shapes.stream().anyMatch(Objects::isNull) || targets.stream().anyMatch(Objects::isNull)) {
-            throw new IllegalArgumentException("The item needs a kind, shapes and targets (possibly empty).");
-        }
-        if (shapes.size() > properties.maxShapes() || targets.size() > properties.maxTargets()) {
-            throw new IllegalArgumentException("Too many shapes or targets.");
-        }
-        if (kind == WebItemKind.DRAWING && shapes.isEmpty() || kind == WebItemKind.SELECTION && targets.isEmpty()) {
-            throw new IllegalArgumentException("A " + kind + " item needs " + (kind == WebItemKind.DRAWING ? "a shape." : "a target."));
-        }
-        shapes.forEach(this::requireShape);
-    }
-
-    private void requireShape(WebShape shape) {
-        if (shape.type() == null || shape.anchor() == null || !Double.isFinite(shape.width()) || shape.covers().size() > properties.maxCovers()
-                || shape.covers().stream().anyMatch(Objects::isNull)) {
-            throw new IllegalArgumentException("A shape needs a type, an anchor, a finite width and at most " + properties.maxCovers() + " covered elements.");
-        }
-        // Root-anchored shapes have no relative points (the page draws them from doc), so either list may carry the points.
-        if (!validCount(shape.type(), shape.rel().size()) && !validCount(shape.type(), shape.doc().size())
-                || shape.rel().size() > properties.maxFreehandPoints() || shape.doc().size() > properties.maxFreehandPoints()) {
-            throw new IllegalArgumentException("A " + shape.type() + " shape has an invalid number of points.");
-        }
-        if (shape.rel().stream().anyMatch(p -> p == null || !Double.isFinite(p.x()) || !Double.isFinite(p.y())
-                || Math.abs(p.x()) > properties.maxRel() || Math.abs(p.y()) > properties.maxRel())
-                || shape.doc().stream().anyMatch(p -> p == null || !Double.isFinite(p.x()) || !Double.isFinite(p.y()))) {
-            throw new IllegalArgumentException("Shape points must be finite and relative points within " + properties.maxRel() + ".");
-        }
-    }
-
     private void requireContent(String comment, List<StyleChange> changes) {
         if (comment == null || changes == null || changes.stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException("The item needs a comment and a list of style changes (possibly empty).");
         }
-        requireComment(comment);
-    }
-
-    private void requireComment(String comment) {
-        if (comment == null) {
-            throw new IllegalArgumentException("The comment must not be null.");
-        }
-        if (comment.length() > properties.maxCommentChars()) {
-            throw new IllegalArgumentException("The comment is longer than " + properties.maxCommentChars() + " characters.");
-        }
+        validator.requireComment(comment);
     }
 
     private static void bestEffort(Runnable fileOperation) {

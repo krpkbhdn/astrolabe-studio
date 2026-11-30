@@ -6,6 +6,7 @@ import com.github.krpkbhdn.astrolabe.review.ReviewStatus;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -85,17 +86,17 @@ class WebFeedbackWriterTest {
     }
 
     @Test
-    void foldsEqualSidesIntoShorthandsAndMarksATruncatedComment() throws IOException {
+    void foldsEqualSidesIntoShorthandsAndTruncatesACommentOverTheConfiguredLimit() throws IOException {
         var computed = Map.ofEntries(Map.entry("display", "block"),
                 Map.entry("margin-top", "0px"), Map.entry("margin-right", "0px"), Map.entry("margin-bottom", "0px"), Map.entry("margin-left", "0px"),
                 Map.entry("padding-top", "8px"), Map.entry("padding-right", "16px"), Map.entry("padding-bottom", "8px"), Map.entry("padding-left", "16px"),
                 Map.entry("border-top-width", "1px"), Map.entry("border-right-width", "2px"), Map.entry("border-bottom-width", "3px"),
                 Map.entry("border-left-width", "2px"));
         var anchor = new ElementAnchor("p", "/p", "p", new ElementAnchor.SourceHint(null, "a.vue", null), null, "", "", "", computed);
-        var item = new WebItem(1, 9, 5, 1, anchor, "c".repeat(1100), List.of(), WebItemStatus.OPEN, null, null);
+        var item = new WebItem(1, 9, 5, 1, anchor, "c".repeat(60), List.of(), WebItemStatus.OPEN, null, null);
         var allKeys = new WebFeedbackWriter(new WebReviewProperties(40, List.of("display", "margin-top", "margin-right", "margin-bottom", "margin-left",
                 "padding-top", "padding-right", "padding-bottom", "padding-left", "border-top-width", "border-right-width", "border-bottom-width",
-                "border-left-width"), 1024, 200));
+                "border-left-width"), 1024, 200, Duration.ofDays(30), 3, Duration.ofMinutes(10), Duration.ofSeconds(20), 200, 20, 200, 10, 512, 20, 50));
 
         var md = Files.readString(allKeys.write("shop", revision, List.of(page), List.of(item), temp.resolve("d")).markdown());
 
@@ -201,7 +202,7 @@ class WebFeedbackWriterTest {
         var feedback = writer.write("shop", revision, List.of(page), List.of(item), temp.resolve("d"));
 
         assertThat(Files.readString(feedback.markdown())).contains("comment: (none — decide from the marked area)");
-        assertThat(feedback.prompt()).contains("without a comment is only a highlighted area").contains("means remove it").contains("say what you decided and why");
+        assertThat(feedback.prompt()).contains("For an item without a comment").contains("act only when the intent is obvious").contains("ask the user what is meant").doesNotContain("remove it");
     }
 
     @Test

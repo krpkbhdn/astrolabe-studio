@@ -1,9 +1,8 @@
 package com.github.krpkbhdn.astrolabe.web;
 
+import com.github.krpkbhdn.astrolabe.review.ReviewImageAnnotator;
 import java.awt.BasicStroke;
 import java.awt.Color;
-import java.awt.Font;
-import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.Shape;
@@ -22,8 +21,6 @@ import javax.imageio.ImageIO;
 /** Draws the user's marks and element outlines onto a web screenshot, in the same red as the review annotator. Pure Java2D. */
 public final class WebShotAnnotator {
 
-    static final int MAX_SIDE_PX = 16_384;
-    private static final long MAX_PIXELS = 64_000_000L;
     private static final Color MARK_COLOR = new Color(230, 30, 40);
     private static final Color HALO_COLOR = new Color(255, 255, 255, 200);
     private static final double MIN_STROKE_PX = 2;
@@ -69,7 +66,7 @@ public final class WebShotAnnotator {
                 reader.setInput(in);
                 long w = reader.getWidth(0);
                 long h = reader.getHeight(0);
-                if (w > MAX_SIDE_PX || h > MAX_SIDE_PX || w * h > MAX_PIXELS) {
+                if (w > ReviewImageAnnotator.MAX_IMAGE_SIDE_PX || h > ReviewImageAnnotator.MAX_IMAGE_SIDE_PX || w * h > ReviewImageAnnotator.MAX_IMAGE_PIXELS) {
                     throw new IllegalArgumentException("Screenshot too large: " + w + "x" + h);
                 }
             } finally {
@@ -80,6 +77,9 @@ public final class WebShotAnnotator {
 
     /** @throws IllegalArgumentException when the bytes are not a readable PNG or the region is empty */
     public static byte[] annotate(byte[] png, Region region, List<Drawn> drawn) {
+        if (!(region.cssWidth() > 0) || !(region.cssHeight() > 0)) {
+            throw new IllegalArgumentException("Empty capture region");
+        }
         BufferedImage original;
         try {
             requireSaneSize(png);
@@ -89,9 +89,6 @@ public final class WebShotAnnotator {
         }
         if (original == null) {
             throw new IllegalArgumentException("Unreadable screenshot");
-        }
-        if (!(region.cssWidth() > 0) || !(region.cssHeight() > 0)) {
-            throw new IllegalArgumentException("Empty capture region");
         }
         var canvas = new BufferedImage(original.getWidth(), original.getHeight(), BufferedImage.TYPE_INT_ARGB);
         var g = canvas.createGraphics();
@@ -152,7 +149,8 @@ public final class WebShotAnnotator {
         g.draw(shape);
         if (drawn.number() > 0) {
             var bounds = g.getDeviceConfiguration().getBounds();
-            badge(g, drawn.number(), pts.get(0), Math.max(MIN_BADGE_PX, (int) Math.round(BADGE_CSS * scale)), bounds.width, bounds.height);
+            ReviewImageAnnotator.drawBadge(g, drawn.number(), (int) Math.round(pts.get(0).x()), (int) Math.round(pts.get(0).y()), bounds.width, bounds.height,
+                    Math.max(MIN_BADGE_PX, (int) Math.round(BADGE_CSS * scale)));
         }
     }
 
@@ -196,17 +194,5 @@ public final class WebShotAnnotator {
             out[i] = (float) Math.max(1, dash[i] * scale);
         }
         return out;
-    }
-
-    private static void badge(Graphics2D g, int number, WebShape.Point at, int size, int width, int height) {
-        var x = (int) Math.max(0, Math.min(Math.max(0, width - size), Math.round(at.x())));
-        var y = (int) Math.max(0, Math.min(Math.max(0, height - size), Math.round(at.y())));
-        g.setColor(MARK_COLOR);
-        g.fillOval(x, y, size, size);
-        g.setColor(Color.WHITE);
-        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, Math.max(1, size * 3 / 5)));
-        FontMetrics metrics = g.getFontMetrics();
-        var text = Integer.toString(number);
-        g.drawString(text, x + (size - metrics.stringWidth(text)) / 2, y + (size - metrics.getHeight()) / 2 + metrics.getAscent());
     }
 }

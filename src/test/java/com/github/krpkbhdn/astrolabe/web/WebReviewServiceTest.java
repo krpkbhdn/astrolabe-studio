@@ -180,7 +180,7 @@ class WebReviewServiceTest {
         service.setStatus(item.id(), WebItemStatus.DISMISSED);
         assertThat(service.items(projectId, KEY)).isEmpty();
 
-        service.deleteItem(item.id());
+        service.deleteItem(projectId, item.id());
         assertThat(service.allItems(item.revisionId())).isEmpty();
         assertThat(file).doesNotExist();
     }
@@ -215,7 +215,7 @@ class WebReviewServiceTest {
     @Test
     void saveScreenshotAfterDeleteLeavesNoFile() {
         var item = add("a");
-        service.deleteItem(item.id());
+        service.deleteItem(projectId, item.id());
 
         assertThatThrownBy(() -> service.saveScreenshot(item.id(), PNG)).isInstanceOf(IllegalArgumentException.class);
         assertThat(temp.resolve("web-review/" + projectId + "/" + item.revisionId() + "/item-1.png")).doesNotExist();
@@ -370,7 +370,7 @@ class WebReviewServiceTest {
 
         assertThat(service.allItems(third.revisionId())).extracting(WebItem::id).containsExactly(third.id());
         assertThat(service.items(projectId, KEY)).extracting(WebItem::id).containsExactly(third.id());
-        service.deleteItem(bad.id());
+        service.deleteItem(projectId, bad.id());
         assertThat(jdbc.sql("SELECT COUNT(*) FROM web_review_item").query(Integer.class).single()).isEqualTo(2);
     }
 
@@ -567,40 +567,6 @@ class WebReviewServiceTest {
     }
 
     @Test
-    void rootAnchoredShapeMayHaveEmptyRelButNeedsDocPoints() {
-        var points = List.of(new WebShape.Point(1, 2), new WebShape.Point(3, 4));
-        var rootRect = new WebShape(WebShape.Type.RECT, anchor(), List.of(), points, 1, List.of());
-        var neither = new WebShape(WebShape.Type.RECT, anchor(), List.of(), List.of(), 1, List.of());
-        var wrongCount = new WebShape(WebShape.Type.RECT, anchor(), List.of(), List.of(new WebShape.Point(1, 2)), 1, List.of());
-        var nonFiniteDoc = new WebShape(WebShape.Type.RECT, anchor(), List.of(), List.of(new WebShape.Point(1, 2), new WebShape.Point(Double.NaN, 4)), 1, List.of());
-
-        assertThat(addDrawing(List.of(rootRect)).shapes()).hasSize(1);
-        assertThatThrownBy(() -> addDrawing(List.of(neither))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(List.of(wrongCount))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(List.of(nonFiniteDoc))).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void annotationValidationRejectsBadInput() {
-        var nan = new WebShape(WebShape.Type.RECT, anchor(), List.of(new WebShape.Point(Double.NaN, 0), new WebShape.Point(1, 1)), List.of(), 1, List.of());
-        var far = new WebShape(WebShape.Type.RECT, anchor(), List.of(new WebShape.Point(21, 0), new WebShape.Point(1, 1)), List.of(), 1, List.of());
-        var manyCovers = new WebShape(WebShape.Type.RING, anchor(), List.of(), List.of(), 1, java.util.Collections.nCopies(11, anchor()));
-
-        assertThatThrownBy(() -> addDrawing(List.of())).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(List.of(shape(WebShape.Type.RECT, 3)))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(List.of(shape(WebShape.Type.RING, 1)))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(List.of(shape(WebShape.Type.FREEHAND, 513)))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(List.of(nan))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(List.of(far))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(List.of(manyCovers))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> addDrawing(java.util.Collections.nCopies(21, shape(WebShape.Type.RING, 0)))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.addItem(projectId, URL, "", anchor(), "", List.of(), null, WebItemKind.SELECTION, List.of(), List.of()))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.addItem(projectId, URL, "", anchor(), "", List.of(), null, WebItemKind.SELECTION, List.of(),
-                java.util.Collections.nCopies(201, anchor()))).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
     void drawingStartsAPendingRevisionOnDemandAlsoAfterSentAndApproved() {
         assertThat(service.revisions(projectId)).isEmpty();
         var first = addDrawing(List.of(shape(WebShape.Type.RING, 0)));
@@ -729,23 +695,23 @@ class WebReviewServiceTest {
     }
 
     @Test
-    void deleteItemOfProjectRequiresAnOwnedOpenItem() {
+    void deleteItemOfProjectRequiresAnOwnedItemOfAnyStatus() {
         var open = add("a");
         var other = newProject("other");
-        var sent = add("b");
-        service.setStatus(sent.id(), WebItemStatus.DISMISSED);
+        var dismissed = add("b");
+        service.setStatus(dismissed.id(), WebItemStatus.DISMISSED);
 
         assertThatThrownBy(() -> service.deleteItem(other, open.id())).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.deleteItem(projectId, 9999)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.deleteItem(projectId, sent.id())).isInstanceOf(IllegalStateException.class);
+        service.deleteItem(projectId, dismissed.id());
         service.deleteItem(projectId, open.id());
 
-        assertThat(service.allItems(open.revisionId())).extracting(WebItem::id).containsExactly(sent.id());
+        assertThat(service.allItems(open.revisionId())).isEmpty();
     }
 
     @Test
     void annotationLimitsComeFromTheProperties() {
-        assertThat(service.annotationLimits()).isEqualTo(new AnnotationLimits(20, 10, 200, 512));
+        assertThat(service.annotationLimits()).isEqualTo(new AnnotationLimits(20, 10, 200, 512, 20));
     }
 
     @Test
