@@ -1,122 +1,78 @@
 package com.github.krpkbhdn.astrolabe.ui.web
 
-import com.github.krpkbhdn.astrolabe.ui.web.browser.Availability
-import com.github.krpkbhdn.astrolabe.ui.web.browser.JcefPageHost
-import com.github.krpkbhdn.astrolabe.ui.web.browser.JcefRuntime
-import com.github.krpkbhdn.astrolabe.ui.web.browser.PageEvent
-import com.github.krpkbhdn.astrolabe.ui.web.browser.WebPageHost
 import java.awt.image.BufferedImage
-import java.io.ByteArrayInputStream
-import java.nio.file.Files
-import java.nio.file.Path
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
-import javax.imageio.ImageIO
 import kotlin.math.abs
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
 
 /** Drawn shapes in the real Chromium, read from painted pixels: `ASTROLABE_REAL_JCEF=1 ./gradlew test --tests '*InspectorAnnotationsRealTest'`. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class InspectorAnnotationsRealTest {
-    private val timeoutMillis = 10_000L
-    private val json = JsonMapper.builder().build()
-    private lateinit var host: WebPageHost
-    private lateinit var scope: CoroutineScope
-    private val events = LinkedBlockingQueue<PageEvent>()
-    private var viewWidth = WIDTH
+    private val browser = RealBrowserHarness("annotations", "annotations.html", WIDTH, HEIGHT)
+    private val json = browser.json
 
     @BeforeAll
-    fun startBrowser() {
-        assumeTrue(System.getenv("ASTROLABE_REAL_JCEF") == "1", "set ASTROLABE_REAL_JCEF=1 to run the real browser")
-        assertThat(JcefRuntime.availability()).isEqualTo(Availability.Ready)
-        val dir = Files.createDirectories(Path.of("build/inspector-annotations-test"))
-        dir.toFile().deleteRecursively()
-        Files.createDirectories(dir)
-        val page = Files.copy(Path.of("src/test/resources/web-review/fixtures/annotations.html"), dir.resolve("annotations.html")).toUri().toString()
-        host = JcefPageHost.open(dir)
-        scope = CoroutineScope(Dispatchers.Default)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { host.events.collect { events.add(it) } }
-        host.resize(WIDTH, HEIGHT, 1f)
-        host.load(page)
-        val end = System.currentTimeMillis() + timeoutMillis
-        while ((host.page.value.url != page || host.page.value.loading) && System.currentTimeMillis() < end) Thread.sleep(20)
-        Thread.sleep(500)
-    }
+    fun startBrowser() = browser.start()
 
     @AfterAll
-    fun stopBrowser() {
-        if (!::host.isInitialized) return
-        scope.cancel()
-        host.close()
-        JcefRuntime.shutdown()
-    }
+    fun stopBrowser() = browser.stop()
 
     @BeforeEach
     fun reset() {
-        if (viewWidth != WIDTH) {
-            host.resize(WIDTH, HEIGHT, 1f)
-            viewWidth = WIDTH
-        }
+        if (browser.viewWidth != WIDTH) browser.resize(WIDTH)
         evaluate(
-            "(window.__astrolabe.setAnnotations([]), window.__astrolabe.setOptions({showAll: false, similar: false, showBox: false}), window.scrollTo(0, 0)," +
-                "document.getElementById('scroller').scrollTop = 0, ['doomed', 'route'].forEach(function (i) { var e = document.getElementById(i); if (e) e.remove(); }), 1)",
+            "(window.__astrolabe.setLimits($LIMITS), window.__astrolabe.setAnnotations([]), window.__astrolabe.setOptions({showAll: false, similar: false, showBox: false})," +
+                "window.scrollTo(0, 0), document.getElementById('scroller').scrollTop = 0," +
+                "['doomed', 'route', 'deep', 'fixedbar'].forEach(function (i) { var e = document.getElementById(i); if (e) e.remove(); })," +
+                "new Promise(function (r) { setTimeout(r, 0); }))",   // timers queued by earlier tests (navigation) fire first
         )
     }
 
-    private fun evaluate(expression: String): JsonNode {
-        events.clear()
-        host.runScript("cefQuery({request: 'ev=' + JSON.stringify($expression)})")
-        val end = System.currentTimeMillis() + timeoutMillis
-        while (System.currentTimeMillis() < end) {
-            val event = events.poll(100, TimeUnit.MILLISECONDS)
-            if (event is PageEvent.Inspector && event.json.startsWith("ev=")) return json.readTree(event.json.removePrefix("ev="))
-        }
-        error("no answer for $expression")
+    private fun evaluate(expression: String): JsonNode = browser.evaluate(expression)
+
+    private fun shot(): BufferedImage = browser.shot()
+
+    private fun spec(type: String, points: Array<out Pair<Int, Int>>) =
+        "{type: '$type', points: ${points.joinToString(",", "[", "]") { "{x: ${it.first}, y: ${it.second}}" }}, width: 3}"
+
+    private fun anchor(type: String, vararg points: Pair<Int, Int>): JsonNode =
+        browser.ask("window.__astrolabe.anchorShape('r1', ${spec(type, points)})", "shapeAnchored").get("shape")
+            .also { assertThat(it.isNull).describedAs("shape for $type").isFalse() }
+
+    private fun itemJs(id: String, vararg shapes: JsonNode) =
+        "{id: '$id', n: 1, status: 'open', kind: 'DRAWING', anchor: {selector: 'html', rect: {x: 0, y: 0, w: 1, h: 1}}, shapes: [${shapes.joinToString(",")}], targets: []}"
+
+    /** Saves the items without waiting for a frame. */
+    private fun setItems(vararg items: Pair<String, JsonNode>) =
+        evaluate("(window.__astrolabe.setAnnotations([" + items.joinToString(",") { (id, shape) -> itemJs(id, shape) } + "]), 1)")
+
+    private fun showItems(vararg items: Pair<String, JsonNode>) {
+        setItems(*items)
+        browser.settle()
     }
 
-    private fun anchor(type: String, vararg points: Pair<Int, Int>): JsonNode {
-        events.clear()
-        val pts = points.joinToString(",", "[", "]") { "{x: ${it.first}, y: ${it.second}}" }
-        host.runScript("window.__astrolabe.anchorShape('r1', {type: '$type', points: $pts, width: 3})")
-        val end = System.currentTimeMillis() + timeoutMillis
-        while (System.currentTimeMillis() < end) {
-            val event = events.poll(100, TimeUnit.MILLISECONDS)
-            if (event is PageEvent.Inspector && event.json.contains("\"type\":\"shapeAnchored\"")) {
-                return json.readTree(event.json).get("shape").also { assertThat(it.isNull).describedAs("shape for $type").isFalse() }
-            }
-        }
-        error("no shapeAnchored for $type")
-    }
-
-    private fun show(shape: JsonNode) = evaluate(
-        "(window.__astrolabe.setAnnotations([{id: 's1', n: 1, status: 'open', kind: 'DRAWING', anchor: {selector: 'html', rect: {x: 0, y: 0, w: 1, h: 1}}, shapes: [$shape], targets: []}]), 1)",
-    )
-
-    private fun shot(): BufferedImage {
-        Thread.sleep(600)
-        val png = checkNotNull(host.capture(0, 0, viewWidth, HEIGHT)) { "no frame captured" }
-        return ImageIO.read(ByteArrayInputStream(png))
-    }
+    private fun show(shape: JsonNode) = showItems("s1" to shape)
 
     private fun BufferedImage.red(xDip: IntRange, yDip: IntRange): Int {
-        val scale = width.toDouble() / viewWidth
+        val scale = width.toDouble() / browser.viewWidth
         var n = 0
         for (x in (xDip.first * scale).toInt()..(xDip.last * scale).toInt()) for (y in (yDip.first * scale).toInt()..(yDip.last * scale).toInt()) {
             val p = getRGB(x.coerceIn(0, width - 1), y.coerceIn(0, height - 1))
             if (abs(((p shr 16) and 0xff) - 0xE6) < TOLERANCE && abs(((p shr 8) and 0xff) - 0x1E) < TOLERANCE && abs((p and 0xff) - 0x28) < TOLERANCE) n++
+        }
+        return n
+    }
+
+    private fun BufferedImage.blue(): Int {
+        var n = 0
+        for (x in 0 until width) for (y in 0 until height) {
+            val p = getRGB(x, y)
+            if (abs(((p shr 16) and 0xff) - 0x2F) < TOLERANCE && abs(((p shr 8) and 0xff) - 0x81) < TOLERANCE && abs((p and 0xff) - 0xF7) < TOLERANCE) n++
         }
         return n
     }
@@ -127,6 +83,17 @@ class InspectorAnnotationsRealTest {
 
     private val everywhere = 0..<WIDTH
     private val fullHeight = 0..<HEIGHT
+
+    private fun ask(call: String, type: String): JsonNode = browser.ask("window.__astrolabe.$call", type)
+
+    private fun hit(x: Int, y: Int): String? = ask("hitMark('h', $x, $y)", "markHit").get("id").let { if (it == null || it.isNull) null else it.asString() }
+
+    private fun crossing(type: String, vararg points: Pair<Int, Int>): List<String> =
+        ask("intersectingMarks('i', ${spec(type, points)})", "marksIntersect").get("ids").let { a -> (0 until a.size()).map { a.get(it).asString() } }
+
+    private fun boxes(vararg ids: String): JsonNode = ask("markBoxes('b', [${ids.joinToString(",") { "'$it'" }}])", "markBoxes").get("boxes")
+
+    private fun types(messages: List<String>) = messages.map { json.readTree(it).get("type").asString() }
 
     @Test
     fun anchors_follow_what_was_drawn_around() {
@@ -146,6 +113,60 @@ class InspectorAnnotationsRealTest {
 
         val ring = anchor("RING", 190 to 115)
         assertThat(ring.get("anchor").get("selector").asString()).contains("btn")
+    }
+
+    @Test
+    fun a_shape_with_an_over_long_anchor_selector_falls_back_to_the_document_and_still_paints() {
+        evaluate("(window.__deep('deep', 'position:absolute;left:400px;top:200px;width:200px', '', 'height:100px;background:#ddd'), 1)")
+
+        val rect = anchor("RECT", 405 to 205, 595 to 295)
+
+        assertThat(rect.get("anchor").get("selector").asString()).describedAs("the host would cut a longer selector").isEqualTo("html")
+        assertThat(rect.get("rel").size()).isZero()
+        assertThat(rect.get("doc").size()).isEqualTo(2)
+        show(rect)
+        assertThat(shot().red(380..620, 190..310)).isGreaterThan(20)
+    }
+
+    @Test
+    fun a_shape_beyond_the_relative_limit_of_its_anchor_falls_back_to_the_document() {
+        val wide = anchor("RECT", 37 to 37, 262 to 145)   // 1.11 of the card's width
+        assertThat(wide.get("anchor").get("selector").asString()).contains("card")
+
+        evaluate("(window.__astrolabe.setLimits({maxRel: 1.05}), 1)")
+        val limited = anchor("RECT", 37 to 37, 262 to 145)
+
+        assertThat(limited.get("anchor").get("selector").asString()).isEqualTo("html")
+        assertThat(limited.get("rel").size()).isZero()
+    }
+
+    @Test
+    fun the_host_limit_for_shapes_per_item_is_obeyed() {
+        val near = anchor("RECT", 37 to 37, 245 to 145)
+        val far = anchor("RECT", 396 to 316, 604 to 424)
+        evaluate("(window.__astrolabe.setLimits({maxShapes: 1}), window.__astrolabe.setAnnotations([${itemJs("two", near, far)}]), 1)")
+
+        val box = boxes("two").get(0)
+
+        assertThat(box.get("x").asDouble() + box.get("w").asDouble()).describedAs("only the first shape is kept").isLessThan(300.0)
+    }
+
+    @Test
+    fun a_shape_on_a_fixed_element_stays_with_it_when_the_page_scrolls() {
+        evaluate(
+            "(function () { var d = document.createElement('div'); d.id = 'fixedbar'; d.style.cssText = 'position:fixed;left:400px;top:300px;width:200px;height:100px;background:#eee'; document.body.appendChild(d); return 1; })()",
+        )
+        val rect = anchor("RECT", 410 to 310, 590 to 390)
+        assertThat(rect.get("anchor").get("selector").asString()).contains("fixedbar")
+        assertThat(rect.get("rel").size()).isEqualTo(2)
+        show(rect)
+        assertThat(shot().red(400..600, 300..400)).isGreaterThan(20)
+
+        evaluate("(window.scrollTo(0, 100), 1)")
+        val scrolled = shot()
+
+        assertThat(scrolled.red(400..600, 300..400)).describedAs("still on the bar").isGreaterThan(20)
+        assertThat(scrolled.red(400..600, 190..296)).describedAs("not moved with the document").isZero()
     }
 
     @Test
@@ -180,38 +201,47 @@ class InspectorAnnotationsRealTest {
         val rect = anchor("RECT", 37 to 37, 245 to 145)
         fun item(id: String, comment: String) =
             "{id: '$id', n: 1, status: 'open', kind: 'DRAWING', comment: ${json.writeValueAsString(comment)}, anchor: {selector: 'html', rect: {x: 0, y: 0, w: 1, h: 1}}, shapes: [$rect], targets: []}"
+
         evaluate("(window.__astrolabe.setAnnotations([${item("c", "  Make this\nbigger  ")}]), 1)")
-        Thread.sleep(300)
+        browser.settle()
         assertThat(evaluate("window.__astrolabe.hoverAt(37, 90)").asString()).isEqualTo("Make this\nbigger")
         assertThat(evaluate("window.__astrolabe.hoverAt(500, 500)").asString()).describedAs("nothing there").isEmpty()
         evaluate("(window.__astrolabe.hoverAt(37, 90), window.__astrolabe.hoverClear(), 1)")
         assertThat(evaluate("window.__astrolabe.hoverAt(500, 500)").asString()).isEmpty()
         evaluate("(window.__astrolabe.setAnnotations([${item("c", "   ")}]), 1)")
-        Thread.sleep(300)
+        browser.settle()
         assertThat(evaluate("window.__astrolabe.hoverAt(37, 90)").asString()).describedAs("blank comment").isEmpty()
-        val long = "x".repeat(500)
-        evaluate("(window.__astrolabe.setAnnotations([${item("c", long)}]), 1)")
-        Thread.sleep(300)
+        evaluate("(window.__astrolabe.setAnnotations([${item("c", "x".repeat(500))}]), 1)")
+        browser.settle()
         assertThat(evaluate("window.__astrolabe.hoverAt(37, 90)").asString()).hasSize(301).endsWith("…")
     }
 
     @Test
+    fun saving_the_same_pin_again_keeps_its_hover_so_leaving_it_still_reports() {
+        val pin = "{id: 'p1', n: 1, status: 'open', kind: 'ELEMENT', anchor: {selector: '#card', rect: {x: 40, y: 40, w: 200, h: 100}}, comment: 'x'}"
+        evaluate("(window.__astrolabe.setAnnotations([$pin]), 1)")
+        browser.settle()
+        assertThat(types(browser.posts("window.__astrolabe.pointer('move', 40, 40)"))).containsExactly("annotationHover")
+
+        evaluate("(window.__astrolabe.setAnnotations([$pin]), 1)")
+
+        assertThat(types(browser.posts("window.__astrolabe.pointer('leave', 0, 0)"))).containsExactly("annotationLeave")
+    }
+
+    @Test
     fun mark_boxes_follow_a_saved_shape_through_an_inner_scroll_and_omit_hidden_ones() {
-        show(anchor("RECT", 37 to 37, 245 to 145))
-        Thread.sleep(300)
+        showItems("s1" to anchor("RECT", 37 to 37, 245 to 145))
         val before = boxes("s1")
         assertThat(before.size()).isEqualTo(1)
         val y0 = before.get(0).get("y").asDouble()
 
         // a small scroll: the shape stays inside the scroller, whose clip would otherwise cut the reported box
         evaluate("(document.getElementById('scroller').scrollTop = 10, 1)")
-        Thread.sleep(300)
         val moved = boxes("s1")
         assertThat(moved.size()).isEqualTo(1)
         assertThat(moved.get(0).get("y").asDouble()).isCloseTo(y0 - 10, org.assertj.core.data.Offset.offset(2.0))
 
         evaluate("(document.getElementById('scroller').scrollTop = 600, 1)")
-        Thread.sleep(300)
         assertThat(boxes("s1").size()).describedAs("scrolled out").isZero()
     }
 
@@ -231,9 +261,7 @@ class InspectorAnnotationsRealTest {
         show(anchor("RECT", 16 to 316, 280 to 424))   // card3 is 40vw wide: 20..276 at 640
         assertThat(shot().red(272..284, 340..380)).isGreaterThan(5)
 
-        host.resize(480, HEIGHT, 1f)
-        viewWidth = 480
-        Thread.sleep(400)
+        browser.resize(480)
         val narrow = shot()   // 40vw of 480 = 192: right edge 212
         assertThat(narrow.red(200..232, 340..380)).isGreaterThan(5)
         assertThat(narrow.red(272..284, 340..380)).isZero()
@@ -246,7 +274,7 @@ class InspectorAnnotationsRealTest {
         assertThat(shot().red(380..620, 300..440)).isGreaterThan(20)
 
         evaluate("(document.getElementById('doomed').remove(), 1)")
-        Thread.sleep(800)
+
         assertThat(shot().red(everywhere, fullHeight)).isZero()
     }
 
@@ -257,52 +285,22 @@ class InspectorAnnotationsRealTest {
         assertThat(shot().red(380..620, 300..440)).isGreaterThan(20)
 
         evaluate("(history.pushState({}, '', '#route2'), document.getElementById('doomed').remove(), 1)")
-        Thread.sleep(800)
         assertThat(shot().red(everywhere, fullHeight)).isZero()
 
         evaluate("(window.__astrolabe.setAnnotations([]), 1)")
         assertThat(shot().red(everywhere, fullHeight)).isZero()
     }
 
-    private fun showItems(vararg items: Pair<String, JsonNode>) = evaluate(
-        "(window.__astrolabe.setAnnotations([" + items.joinToString(",") { (id, shape) ->
-            "{id: '$id', n: 1, status: 'open', kind: 'DRAWING', anchor: {selector: 'html', rect: {x: 0, y: 0, w: 1, h: 1}}, shapes: [$shape], targets: []}"
-        } + "]), 1)",
-    )
+    @Test
+    fun replacing_the_state_with_the_same_url_is_no_navigation_and_a_real_change_posts_once() {
+        val same = browser.postsAfterTimers("history.replaceState({}, '', location.href)")
+        assertThat(types(same)).doesNotContain("navigated")
 
-    private fun ask(call: String, type: String): JsonNode = json.readTree(askRaw(call, type))
+        val changed = browser.postsAfterTimers("(history.pushState({}, '', '#a'), history.replaceState({}, '', '#b'))")
 
-    private fun askRaw(call: String, type: String): String {
-        Thread.sleep(PACE_MILLIS)   // the host drops page messages above 100 a second; a tight query loop must stay below that
-        events.clear()
-        host.runScript("window.__astrolabe.$call")
-        val end = System.currentTimeMillis() + timeoutMillis
-        val seen = mutableListOf<String>()
-        while (System.currentTimeMillis() < end) {
-            val event = events.poll(100, TimeUnit.MILLISECONDS)
-            if (event is PageEvent.Inspector && event.json.contains("\"type\":\"$type\"")) return event.json
-            if (event != null) seen += event.toString().take(200)
-        }
-        error("no $type for $call; other events: $seen")
-    }
-
-    private fun hit(x: Int, y: Int): String? = ask("hitMark('h', $x, $y)", "markHit").get("id").let { if (it == null || it.isNull) null else it.asString() }
-
-    private fun crossing(type: String, vararg points: Pair<Int, Int>): List<String> {
-        val pts = points.joinToString(",", "[", "]") { "{x: ${it.first}, y: ${it.second}}" }
-        return ask("intersectingMarks('i', {type: '$type', points: $pts, width: 3})", "marksIntersect").get("ids").let { a -> (0 until a.size()).map { a.get(it).asString() } }
-    }
-
-    private fun boxes(vararg ids: String): JsonNode =
-        ask("markBoxes('b', [${ids.joinToString(",") { "'$it'" }}])", "markBoxes").get("boxes")
-
-    private fun BufferedImage.blue(): Int {
-        var n = 0
-        for (x in 0 until width) for (y in 0 until height) {
-            val p = getRGB(x, y)
-            if (abs(((p shr 16) and 0xff) - 0x2F) < TOLERANCE && abs(((p shr 8) and 0xff) - 0x81) < TOLERANCE && abs((p and 0xff) - 0xF7) < TOLERANCE) n++
-        }
-        return n
+        val navigations = changed.map { json.readTree(it) }.filter { it.get("type").asString() == "navigated" }
+        assertThat(navigations).describedAs("both calls of one task make one navigation").hasSize(1)
+        assertThat(navigations.single().get("url").asString()).endsWith("#b")
     }
 
     @Test
@@ -312,7 +310,6 @@ class InspectorAnnotationsRealTest {
         val big = anchor("RECT", 396 to 316, 604 to 424)
         val small = anchor("RECT", 30 to 440, 100 to 470)
         showItems("stroke" to stroke, "big" to big, "small" to small)
-        Thread.sleep(300)
 
         assertThat(hit(130, 272)).isEqualTo("stroke")
         assertThat(hit(130, 300)).describedAs("outside the stroke").isNull()
@@ -328,7 +325,6 @@ class InspectorAnnotationsRealTest {
         val big = anchor("RECT", 396 to 316, 604 to 424)
         val ellipse = anchor("ELLIPSE", 40 to 440, 240 to 500)
         showItems("stroke" to stroke, "big" to big, "ellipse" to ellipse)
-        Thread.sleep(300)
 
         assertThat(crossing("FREEHAND", 130 to 250, 130 to 300)).contains("stroke")
         assertThat(crossing("FREEHAND", 30 to 400, 230 to 400)).describedAs("far stroke").isEmpty()
@@ -340,20 +336,20 @@ class InspectorAnnotationsRealTest {
     @Test
     fun a_ring_boundary_crossing_hits() {
         showItems("ring" to anchor("RING", 190 to 115))
-        Thread.sleep(300)
-        val top = (0..120).firstOrNull { y -> hit(190, y) == "ring" } ?: error("ring never hit on x=190")
+        val top = evaluate(
+            "(function () { for (var y = 0; y <= 120; y++) { window.__log.length = 0; window.__astrolabe.hitMark('h', 190, y); if (JSON.parse(window.__log[0]).id === 'ring') return y; } return -1; })()",
+        ).asInt()
+        assertThat(top).describedAs("ring never hit on x=190").isGreaterThanOrEqualTo(0)
         assertThat(crossing("FREEHAND", 190 to top - 15, 190 to top + 3)).contains("ring")
     }
 
     @Test
     fun a_scrolled_out_mark_never_answers() {
         showItems("m" to anchor("RECT", 37 to 37, 245 to 145))
-        Thread.sleep(300)
         assertThat(hit(37, 90)).isEqualTo("m")
         assertThat(boxes("m").size()).isEqualTo(1)
 
         evaluate("(document.getElementById('scroller').scrollTop = 600, 1)")
-        Thread.sleep(300)
         assertThat(hit(37, 90)).isNull()
         assertThat(crossing("FREEHAND", 37 to 20, 37 to 150)).isEmpty()
         assertThat(boxes("m").size()).isZero()
@@ -375,7 +371,6 @@ class InspectorAnnotationsRealTest {
     @Test
     fun mark_boxes_wrap_the_mark_with_a_margin_and_follow_an_inner_scroll() {
         showItems("m" to anchor("RECT", 37 to 37, 245 to 145))
-        Thread.sleep(300)
         val before = boxes("m").get(0)
         assertThat(before.get("x").asDouble()).isLessThanOrEqualTo(37.0 - 4 + 1)
         assertThat(before.get("y").asDouble()).isLessThanOrEqualTo(37.0 - 4 + 1)
@@ -383,7 +378,6 @@ class InspectorAnnotationsRealTest {
         assertThat(before.get("y").asDouble() + before.get("h").asDouble()).isGreaterThanOrEqualTo(145.0 + 4 - 1)
 
         evaluate("(document.getElementById('scroller').scrollTop = 10, 1)")
-        Thread.sleep(300)
         val moved = boxes("m")
         assertThat(moved.size()).isEqualTo(1)
         assertThat(moved.get(0).get("y").asDouble()).isCloseTo(before.get("y").asDouble() - 10, org.assertj.core.data.Offset.offset(2.0))
@@ -405,7 +399,7 @@ class InspectorAnnotationsRealTest {
         assertThat(redB).isGreaterThan(20)
         evaluate(countCreates)
         try {
-            showItems("a" to a, "b" to b)
+            setItems("a" to a, "b" to b)
             assertThat(evaluate("window.__created()").asInt()).describedAs("nodes built by an identical call").isZero()
             val second = shot()
             assertThat(second.red(20..260, 20..160)).isEqualTo(redA)
@@ -427,7 +421,7 @@ class InspectorAnnotationsRealTest {
         assertThat(before.red(380..620, 300..440)).isZero()
         evaluate(countCreates)
         try {
-            showItems("a" to a, "b" to b)
+            setItems("a" to a, "b" to b)
             assertThat(evaluate("window.__created()").asInt()).describedAs("only the new item's pin and box").isLessThanOrEqualTo(2)
         } finally {
             evaluate("(window.__restoreCreate(), 1)")
@@ -459,7 +453,6 @@ class InspectorAnnotationsRealTest {
         val stroke = anchor("FREEHAND", 60 to 340, 75 to 355, 90 to 345)
         val arrow = anchor("ARROW", 150 to 380, 200 to 400)
         showItems("stroke" to stroke, "arrow" to arrow)
-        Thread.sleep(300)
         assertThat(stroke.get("anchor").get("selector").asString()).contains("card3")
         val s = boxes("stroke").get(0)
         assertThat(s.get("x").asDouble()).isBetween(60.0 - 8, 60.0)
@@ -474,10 +467,9 @@ class InspectorAnnotationsRealTest {
     @Test
     fun anchoring_answers_the_crossed_marks_in_the_same_message() {
         showItems("12" to anchor("FREEHAND", 30 to 272, 80 to 272, 130 to 272, 180 to 272, 230 to 272))
-        Thread.sleep(300)
-        val crossing = json.readTree(askRaw("anchorShape('r2', {type: 'FREEHAND', points: [{x: 130, y: 250}, {x: 130, y: 300}], width: 3})", "shapeAnchored"))
+        val crossing = ask("anchorShape('r2', {type: 'FREEHAND', points: [{x: 130, y: 250}, {x: 130, y: 300}], width: 3})", "shapeAnchored")
         assertThat((0 until crossing.get("hits").size()).map { crossing.get("hits").get(it).asString() }).containsExactly("12")
-        val apart = json.readTree(askRaw("anchorShape('r3', {type: 'FREEHAND', points: [{x: 30, y: 400}, {x: 230, y: 400}], width: 3})", "shapeAnchored"))
+        val apart = ask("anchorShape('r3', {type: 'FREEHAND', points: [{x: 30, y: 400}, {x: 230, y: 400}], width: 3})", "shapeAnchored")
         assertThat(apart.get("hits").size()).isZero()
     }
 
@@ -485,12 +477,11 @@ class InspectorAnnotationsRealTest {
     fun replies_about_numeric_string_ids_parse_into_the_hosts_messages() {
         val id = "12"
         showItems(id to anchor("RECT", 37 to 37, 245 to 145))
-        Thread.sleep(300)
         val req = java.util.UUID.randomUUID()
-        val boxes = InspectorMessage.parse(askRaw("markBoxes('$req', ['$id'])", "markBoxes"))
+        val boxes = InspectorMessage.parse(browser.posts("window.__astrolabe.markBoxes('$req', ['$id'])").single(), com.github.krpkbhdn.astrolabe.web.AnnotationLimits(20, 10, 200, 512, 4.0))
         assertThat(boxes).describedAs("markBoxes reply as the host parses it").isInstanceOf(InspectorMessage.MarkBoxes::class.java)
         assertThat((boxes as InspectorMessage.MarkBoxes).boxes.map { it.id }).containsExactly(12L)
-        val hit = InspectorMessage.parse(askRaw("hitMark('$req', 37, 90)", "markHit"))
+        val hit = InspectorMessage.parse(browser.posts("window.__astrolabe.hitMark('$req', 37, 90)").single(), com.github.krpkbhdn.astrolabe.web.AnnotationLimits(20, 10, 200, 512, 4.0))
         assertThat((hit as InspectorMessage.MarkHit).id).isEqualTo(12L)
     }
 
@@ -498,6 +489,6 @@ class InspectorAnnotationsRealTest {
         const val WIDTH = 640
         const val HEIGHT = 520
         const val TOLERANCE = 40
-        const val PACE_MILLIS = 15L
+        const val LIMITS = "{maxShapes: 20, maxCovers: 10, maxTargets: 200, maxPoints: 512, maxRel: 20}"
     }
 }

@@ -64,27 +64,23 @@ C.api('scrollBy', function (dx, dy, x, y) {
   W.scrollBy({ left: /hidden|clip/.test(root) ? 0 : dx, top: dy, behavior: 'instant' });   // a clipped axis is not user-scrollable
 });
 // Selection and shape apis live in modules 55 and 25; looked up at call time so a missing module is a no-op.
-function viaC(name) { return function () { return typeof C[name] === 'function' ? C[name].apply(C, arguments) : undefined; }; }
-['marquee', 'selectAt', 'clearSelection', 'ringPreview', 'clearRingPreview'].forEach(function (n) { C.api(n, viaC(n)); });
+function callC(name, def) { try { var r = typeof C[name] === 'function' ? C[name].apply(C, Array.prototype.slice.call(arguments, 2)) : null; return r == null ? def : r; } catch (e) { return def; } }
+function viaC(name) { return function () { return callC.apply(null, [name, undefined].concat(Array.prototype.slice.call(arguments))); }; }
+['marquee', 'selectAt', 'clearSelection', 'ringPreview', 'clearRingPreview', 'setSelectedMarks'].forEach(function (n) { C.api(n, viaC(n)); });
 C.api('anchorShape', function (reqId, spec) {
-  var shape = null;
-  try { shape = typeof C.anchorShape === 'function' ? C.anchorShape(spec) || null : null; } catch (e) { shape = null; }
+  var shape = callC('anchorShape', null, spec);
   // the saved marks it crosses are answered in the same call: one round trip fewer between release and save
   send({ type: 'shapeAnchored', reqId: reqId, shape: shape, hits: shape ? callC('intersectingMarks', [], spec) : [] });
 });
 C.api('captureBoxes', function (reqId) {
   var targets = [];
-  try {
-    (typeof C.selectionElements === 'function' ? C.selectionElements() : []).forEach(function (el, i) {
-      var v = C.visibleRect(el);
-      if (v) targets.push({ x: v.x, y: v.y, w: v.w, h: v.h, number: i + 1 });
-    });
-  } catch (e) { targets = []; }
-  send({ type: 'captureBoxes', reqId: reqId, shapes: [], targets: targets });
+  callC('selectionElements', []).forEach(function (el, i) {
+    var v = C.visibleRect(el);
+    if (v) targets.push({ x: v.x, y: v.y, w: v.w, h: v.h, number: i + 1 });   // the page badge number, as in the selection message
+  });
+  send({ type: 'captureBoxes', reqId: reqId, targets: targets });
 });
-C.api('setSelectedMarks', viaC('setSelectedMarks'));
 C.api('selectionBox', function (reqId) { send({ type: 'selectionBox', reqId: reqId, box: callC('selectionBox', null) }); });
-function callC(name, def) { try { var r = typeof C[name] === 'function' ? C[name].apply(C, Array.prototype.slice.call(arguments, 2)) : null; return r == null ? def : r; } catch (e) { return def; } }
 C.api('hitMark', function (reqId, x, y) { send({ type: 'markHit', reqId: reqId, id: callC('markHit', null, x, y) }); });
 C.api('intersectingMarks', function (reqId, spec) { send({ type: 'marksIntersect', reqId: reqId, ids: callC('intersectingMarks', [], spec) }); });
 C.api('markBoxes', function (reqId, ids) { send({ type: 'markBoxes', reqId: reqId, boxes: callC('markBoxes', [], ids) }); });
@@ -157,15 +153,30 @@ W.addEventListener('focusin', safe(function (e) {
 }), true);
 W.addEventListener('focusout', safe(function () { setEditing(false); }), true);
 
-function navigated() { setEditing(false); C.state.chosenSimilar = null; if (typeof C.clearSelection === 'function') C.clearSelection(); if (typeof C.setSelectedMarks === 'function') C.setSelectedMarks([]); send({ type: 'navigated', url: location.href, title: document.title }); reanchor(true); }
-var navLater = function () { setTimeout(safe(navigated), 0); };
+var lastHref = location.href, navTimer = 0, navForce = false;
+// force: the document finished loading, so title and pins refresh even at the same URL; history calls that keep the URL (scroll-spy replaceState, ?q= sync) are no navigation
+function navigated(force) {
+  if (!force && location.href === lastHref) return;
+  lastHref = location.href;
+  setEditing(false);
+  C.state.chosenSimilar = null;
+  callC('clearSelection');
+  callC('setSelectedMarks', undefined, []);
+  send({ type: 'navigated', url: location.href, title: document.title });
+  reanchor(true);
+}
+function navLater(force) {
+  navForce = navForce || force === true;
+  if (navTimer) return;
+  navTimer = setTimeout(safe(function () { var f = navForce; navTimer = 0; navForce = false; navigated(f); }), 0);
+}
 ['pushState', 'replaceState'].forEach(function (m) {
   var orig = history[m];
   history[m] = function () { var r = orig.apply(this, arguments); navLater(); return r; };
 });
-W.addEventListener('popstate', navLater);
-W.addEventListener('hashchange', navLater);
-if (document.readyState !== 'complete') W.addEventListener('load', navLater);
+W.addEventListener('popstate', function () { navLater(); });
+W.addEventListener('hashchange', function () { navLater(); });
+if (document.readyState !== 'complete') W.addEventListener('load', function () { navLater(true); });
 
 C.mount();
 send({ type: 'ready', url: location.href, title: document.title });

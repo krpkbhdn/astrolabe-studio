@@ -24,7 +24,7 @@ function hideCommentTip() {
 function showCommentTip(id, x, y) {
   var t = commentOf(id);
   if (!t) { hideCommentTip(); return ''; }
-  shadow.appendChild(ctip);   // above the pins
+  if (shadow.lastChild !== ctip) shadow.appendChild(ctip);   // above the pins
   if (ctipId !== String(id) || ctip.textContent !== t) ctip.textContent = t;
   ctipId = String(id);
   ctip.style.display = 'block';
@@ -137,16 +137,14 @@ C.api('setAnnotations', function (list) {
   // Incremental: a pin whose annotation is unchanged keeps its nodes and resolved element; only new or changed ones are built and resolved.
   var keep = {};
   pins.forEach(function (p) { (keep[p.sig] = keep[p.sig] || []).push(p); });
-  hoveredId = null;
-  hideCommentTip();
-  var reused = [];
+  var reused = new Set();
   var items = Array.isArray(list) ? list : [];
   pins = items.map(function (ann) {
     var plain = Object.assign({}, ann);
     delete plain.comment;   // a new comment text must not rebuild the pin or look its element up again
     var sig = JSON.stringify(plain);
     var same = keep[sig] && keep[sig].shift();
-    if (same) { same.ann.comment = ann.comment; reused.push(same); return same; }
+    if (same) { same.ann.comment = ann.comment; reused.add(same); return same; }
     var node = document.createElement('div');
     node.className = 'pin';
     node.textContent = String(ann.n);
@@ -163,9 +161,11 @@ C.api('setAnnotations', function (list) {
     return p;
   });
   Object.keys(keep).forEach(function (k) { keep[k].forEach(function (p) { p.node.remove(); p.box.remove(); }); });
-  if (C.setShapes) C.setShapes(items.map(function (a) {
-    return { id: a.id, number: a.n, kind: a.kind, shapes: a.shapes, targets: a.targets };
-  }));
+  // a reused pin gets no new mouseenter, so its hover (and the host's hover state) must survive; only a rebuilt or removed one resets it
+  var hovered = hoveredId !== null && pins.filter(function (p) { return p.ann.id === hoveredId && reused.has(p); })[0];
+  if (!hovered) { hoveredId = null; hideCommentTip(); }
+  else if (ctipId === String(hoveredId)) { var t = commentOf(hoveredId); if (t) ctip.textContent = t; else hideCommentTip(); }
+  if (C.setShapes) C.setShapes(items.map(function (a) { return { id: a.id, shapes: a.shapes, targets: a.targets }; }));
   C.reanchor(false);   // resolves what is new (nothing resolved yet); unchanged pins and shapes are not looked up again
 });
 

@@ -21,6 +21,13 @@ function gIntersect(a, b) {
   var x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
   return { x: x, y: y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y };
 }
+/** Union {x,y,w,h} of rects {x,y,w,h}; null for none. */
+function gUnion(rects) {
+  var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  rects.forEach(function (r) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); });
+  return x0 <= x1 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+function gBounds(points) { return gUnion(points.map(function (p) { return { x: p.x, y: p.y, w: 0, h: 0 }; })); }
 // Does ancestor a (computed style cs) hold the containing block of an element positioned as pos?
 function gIsContainingBlock(cs, pos) {
   if (pos !== 'absolute' && pos !== 'fixed') return true;
@@ -103,7 +110,7 @@ function liftToItem(el) {
   return el;
 }
 
-/** Visits element descendants of root (open shadow roots included, in document order); visitor returning false prunes that subtree. */
+/** Visits element descendants of root (open shadow roots included, in document order); visitor returning false prunes that subtree. Returns true when the visit limit cut the walk short. */
 function walk(root, visitor, maxVisited) {
   var limit = maxVisited || C.MAX_VISITED, visited = 0, stack = [];
   function pushChildren(node) {
@@ -125,23 +132,25 @@ function walk(root, visitor, maxVisited) {
     // hidden or empty boxes can still have visible descendants (floats, overflow), so they are entered but not reported
     pushChildren(el);
   }
+  return stack.length > 0;
 }
 
-/** Lite anchor {selector, xpath, tag, text, rect (document px)} of el; null when the selector or xpath exceeds the host's 1000 char limit. */
+/** Lite anchor {selector, xpath, tag, text, rect (document px)} of el; null when the selector or xpath exceeds the host's length limit. */
 function liteAnchor(el) {
   var r = el.getBoundingClientRect(), selector = C.selectorOf(el), xpath = C.xpathOf(el);
-  if (selector.length > 1000 || (xpath && xpath.length > 1000)) return null;
+  if (C.tooLong(selector) || C.tooLong(xpath)) return null;
   return { selector: selector, xpath: xpath, tag: el.localName, text: C.textOf(el),
     rect: { x: r.left + W.scrollX, y: r.top + W.scrollY, w: r.width, h: r.height } };
 }
 
 C.gIntersect = gIntersect;
+C.gUnion = gUnion;
+C.gBounds = gBounds;
 C.gParent = gParent;
 C.gIsRoot = gIsRoot;
 C.liteAnchor = C.safe(liteAnchor, null, G_MOD);
 C.clipChain = C.safe(clipChain, [], G_MOD);
 C.visibleRect = C.safe(visibleRect, null, G_MOD);
-C.isInteractive = C.safe(isInteractive, false, G_MOD);
 C.isShell = C.safe(isShell, false, G_MOD);
 C.liftToItem = C.safe(liftToItem, null, G_MOD);
 C.walk = C.safe(walk, undefined, G_MOD);
