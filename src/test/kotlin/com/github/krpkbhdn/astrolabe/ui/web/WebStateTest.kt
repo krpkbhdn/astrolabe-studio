@@ -36,7 +36,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -76,8 +80,13 @@ class WebStateTest {
 
     @AfterEach
     fun stop() {
+        // The scope still edits the same Compose text state that close() resets: let it finish first so teardown never edits it concurrently (the bound only guards a hang).
+        runBlocking { withTimeoutOrNull(TEARDOWN_HANG_GUARD) { scope.coroutineContext.job.cancelAndJoin() } }
         state.close()
-        scope.cancel()
+    }
+
+    private companion object {
+        val TEARDOWN_HANG_GUARD = 10.seconds
     }
 
     private fun anchor() = ElementAnchor("button.save", "/html/body/button", "button", null, ElementAnchor.Rect(1.0, 2.0, 3.0, 4.0), "", "Save", "<button>", mapOf("color" to "red"))
