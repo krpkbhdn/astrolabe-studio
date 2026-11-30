@@ -19,6 +19,9 @@ class FramePublisher(
     private var lastPublished = Long.MIN_VALUE / 2
     private var flushScheduled = false
     @Volatile var hidden = false
+
+    /** While set, paints are dropped so the shown frame stays; the host repaints once it is cleared. */
+    @Volatile var frozen = false
     private var statsStart = now()
     private var paints = 0
     private var published = 0
@@ -26,7 +29,7 @@ class FramePublisher(
 
     @Synchronized
     fun onPaint(buffer: ByteBuffer, width: Int, height: Int, density: Double = 1.0) {
-        if (hidden) return
+        if (hidden || frozen) return
         paints++
         frames.stage(buffer, width, height, density)
         if (flushScheduled) return
@@ -49,7 +52,7 @@ class FramePublisher(
     @Synchronized
     private fun flushPending() {
         flushScheduled = false
-        if (!hidden) publish()
+        if (!hidden && !frozen) publish()
     }
 
     private fun publish() {

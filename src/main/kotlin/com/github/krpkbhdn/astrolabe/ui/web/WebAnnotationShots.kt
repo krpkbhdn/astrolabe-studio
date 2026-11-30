@@ -23,7 +23,7 @@ internal class SelectionShot(val reply: InspectorMessage.CaptureBoxes?, val scro
 
 /**
  * The ONE queue of annotated shots per browser: a capture at a time, started only while no gesture or placement is under way, and it
- * never touches the input (`view.shooting` stays for the user's own captures). Nothing here raises a notice: the item is already
+ * never touches the input or any observable state (`view.shooting` stays for the user's own captures) and freezes the shown frame meanwhile. Nothing here raises a notice: the item is already
  * saved, so a miss is logged by class only and the caller decides (a send reports it once).
  */
 internal class WebAnnotationShots(
@@ -35,6 +35,7 @@ internal class WebAnnotationShots(
     private suspend fun capturing(view: WebView, work: suspend () -> ShotOutcome): ShotOutcome = view.annotations.shotLock.withLock {
         if (!awaitShootable(view)) return@withLock ShotOutcome.BUSY
         view.annotationShot = true
+        view.host.freezeFrame(true)   // the overlay is hidden for the capture: the user keeps seeing the frame from before it
         try {
             work()
         } catch (e: CancellationException) {
@@ -43,6 +44,7 @@ internal class WebAnnotationShots(
             LOG.warn("Annotated screenshot failed: {}", e.javaClass.simpleName)
             ShotOutcome.FAILED
         } finally {
+            view.host.freezeFrame(false)
             view.annotationShot = false
         }
     }
@@ -68,25 +70,50 @@ internal class WebAnnotationShots(
         ShotOutcome.SAVED
     }
 
-    private suspend fun runShot(view: WebView, id: Long): ShotOutcome {
-        if (view.pageItems.none { it.id() == id }) return ShotOutcome.SKIPPED   // alive but on another page: the caller counts it missing
-        return capturing(view) {
-            val item = view.pageItems.firstOrNull { it.id() == id } ?: return@capturing ShotOutcome.SKIPPED   // left the page while it waited its turn
-            val reply = askPage<InspectorMessage.MarkBoxes>(view) { InspectorBridge.markBoxes(it, listOf(id)) } ?: return@capturing ShotOutcome.FAILED
-            val box = reply.boxes.firstOrNull { it.id == id }?.rect?.let { CssRect(it.x, it.y, it.w, it.h) } ?: return@capturing ShotOutcome.SKIPPED
-            val layout = view.layout
-            val region = if (layout == null) null else AnnotatedCapture.region(listOf(box), layout.widthCss, layout.heightCss)
-            if (region == null) return@capturing ShotOutcome.SKIPPED   // scrolled out of view
-            val png = ioContext.io { shoot(view, region) { AnnotatedCapture.drawnMarks(item.shapes(), it.x, it.y, box) } } ?: return@capturing ShotOutcome.FAILED
+    /**
+     * One query for every item's box and ONE viewport capture, from which each item's region is cut; an item whose region the capture does not
+     * cover (cut by the size limits) gets its own capture. Outcomes are written into [outcomes]; an item left FAILED had no box or shot.
+     */
+    private suspend fun shootAll(view: WebView, ids: List<Long>, outcomes: MutableMap<Long, ShotOutcome>) {
+        val items = ids.mapNotNull { id -> view.pageItems.firstOrNull { it.id() == id } }   // an id not on the page is alive elsewhere: the caller counts it missing
+        ids.filter { id -> items.none { it.id() == id } }.forEach { outcomes[it] = ShotOutcome.SKIPPED }
+        val layout = view.layout
+        if (items.isEmpty() || layout == null) return
+        val reply = askPage<InspectorMessage.MarkBoxes>(view) { InspectorBridge.markBoxes(it, items.map { item -> item.id() }) } ?: return
+        val boxes = HashMap<Long, CssRect>()
+        val regions = LinkedHashMap<Long, CssRect>()
+        items.forEach { item ->
+            val box = reply.boxes.firstOrNull { it.id == item.id() }?.rect?.let { CssRect(it.x, it.y, it.w, it.h) }
+            val region = box?.let { AnnotatedCapture.region(listOf(it), layout.widthCss, layout.heightCss) }
+            if (box != null && region != null) {
+                boxes[item.id()] = box
+                regions[item.id()] = region
+            } else {
+                outcomes[item.id()] = ShotOutcome.SKIPPED   // scrolled out of view
+            }
+        }
+        if (regions.isEmpty()) return
+        val scroll = ioContext.io { view.host.scrollOffset() } ?: return
+        val whole = ShotArea.Region(0.0, 0.0, layout.widthCss.toDouble(), layout.heightCss.toDouble(), scroll)
+        val shot = ioContext.io { view.host.screenshot(whole, limits()) } ?: return
+        val crops = ShotCrops.plan(regions, shot.cssWidth, shot.cssHeight, shot.widthPx, shot.heightPx)
+        regions.forEach { (id, region) ->
+            val item = items.first { it.id() == id }
+            val box = boxes.getValue(id)
+            val png = ioContext.io {
+                val crop = crops[id]
+                val cropped = crop?.let { c -> ShotCrops.cut(shot.bytes, c)?.let { WebShotAnnotator.annotate(it, WebShotAnnotator.Region(c.css.x, c.css.y, c.css.width, c.css.height), AnnotatedCapture.drawnMarks(item.shapes(), scroll.x, scroll.y, box)) } }
+                cropped ?: shoot(view, region) { AnnotatedCapture.drawnMarks(item.shapes(), it.x, it.y, box) }
+            } ?: return@forEach
             ioContext.io { service.saveScreenshot(id, png) }
-            ShotOutcome.SAVED
+            outcomes[id] = ShotOutcome.SAVED
         }
     }
 
     /**
-     * Takes the annotated screenshot of every item changed since its last one, serially and within a bound. An item deleted or merged away
-     * needs none; one that is alive but not on the current page, or scrolled out, is missing. Returns the outcomes of the missing ones,
-     * which stay pending for the next send.
+     * Takes the annotated screenshot of every item changed since its last one in one capture session and within a bound. An item deleted or
+     * merged away needs none; one that is alive but not on the current page, or scrolled out, is missing. Returns the outcomes of the missing
+     * ones, which stay pending for the next send.
      */
     suspend fun flush(view: WebView): List<ShotOutcome> {
         val a = view.annotations
@@ -94,7 +121,10 @@ internal class WebAnnotationShots(
         if (dirty.isEmpty()) return emptyList()
         val outcomes = LinkedHashMap<Long, ShotOutcome>()
         aliveAmong(view, dirty).forEach { outcomes[it] = ShotOutcome.FAILED }   // until each one is done, a timeout counts it as missing
-        withTimeoutOrNull(FLUSH_TIMEOUT_MILLIS) { outcomes.keys.toList().forEach { outcomes[it] = runShot(view, it) } }
+        val ids = outcomes.keys.toList()
+        withTimeoutOrNull(FLUSH_TIMEOUT_MILLIS) {
+            if (capturing(view) { shootAll(view, ids, outcomes); ShotOutcome.SAVED } == ShotOutcome.BUSY) ids.forEach { outcomes[it] = ShotOutcome.BUSY }
+        }
         val missing = outcomes.filterValues { it != ShotOutcome.SAVED }
         missing.keys.forEach(a.shots::mark)
         return missing.values.toList()

@@ -51,6 +51,9 @@ interface WebPageHost : AutoCloseable {
     /** A hidden page stops painting and publishing frames; showing it again forces a fresh frame. */
     fun setHidden(hidden: Boolean)
 
+    /** While frozen the displayed frame stays the last one presented; always release it in a finally block. A closed host ignores it. */
+    fun freezeFrame(frozen: Boolean)
+
     /** awtId = java.awt.event.MouseEvent id (PRESSED/RELEASED/MOVED/DRAGGED/ENTERED/EXITED), coordinates in DIPs. */
     fun mouse(awtId: Int, xDip: Int, yDip: Int, button: Int, clickCount: Int, modifiers: Int)
 

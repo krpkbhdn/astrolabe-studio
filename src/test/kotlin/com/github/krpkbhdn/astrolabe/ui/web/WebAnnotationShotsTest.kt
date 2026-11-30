@@ -44,26 +44,74 @@ class WebAnnotationShotsTest {
         assertThat(fx.host.scripts).isEmpty()
     }
 
-    @Test
-    fun `several changed items are shot once each, the next query only after the previous shot`() {
+    private fun viewportShot() {
         fx.shotReady()
+        val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(java.awt.image.BufferedImage(800, 600, 1), "png", it) }.toByteArray()
+        fx.host.screenshotResult = com.github.krpkbhdn.astrolabe.ui.web.browser.PageShot(png, 800, 600, 800.0, 600.0, 1.0, false)
+    }
+
+    private fun boxes(vararg ids: Long) = { reqId: String -> InspectorMessage.MarkBoxes(reqId, ids.map { InspectorMessage.MarkBox(it, Rect(10.0 + it * 100, 10.0, 50.0, 50.0)) }) }
+
+    @Test
+    fun `several changed items share one query, one capture and one freeze`() {
+        viewportShot()
         view.pageItems = listOf(fx.item(1), fx.item(2), fx.item(3))
         fx.serviceHolds(*view.pageItems.toTypedArray())
         listOf(1L, 2L, 3L).forEach(view.annotations.shots::mark)
         val result = flushing()
         fx.step()
-        listOf(1L, 2L, 3L).forEachIndexed { i, id ->
-            assertThat(fx.queries("markBoxes")).describedAs("queries before the answer for $id").isEqualTo(i + 1)
-            assertThat(view.annotations.markWaiters).hasSize(1)
-            assertThat(view.annotationShot).isTrue()
-            fx.answer("markBoxes", box(id))
-        }
+        assertThat(fx.queries("markBoxes")).isEqualTo(1)
+        assertThat(view.annotationShot).isTrue()
+        assertThat(fx.host.frozen).isTrue()
+        fx.answer("markBoxes", boxes(1, 2, 3))
         assertThat(result.getCompleted()).isEmpty()
-        assertThat(fx.host.screenshotCalls).hasSize(3)
+        assertThat(fx.host.screenshotCalls).hasSize(1)
         listOf(1L, 2L, 3L).forEach { verify(fx.service).saveScreenshot(eq(it), any()) }
         assertThat(view.annotations.shots.isEmpty()).isTrue()
         assertThat(view.annotationShot).isFalse()
         assertThat(view.shooting).isFalse()
+        assertThat(fx.host.freezes).containsExactly(true, false)
+    }
+
+    @Test
+    fun `the frame is released when the capture fails`() {
+        fx.shotReady()
+        fx.host.screenshotResult = null
+        view.pageItems = listOf(fx.item(1))
+        fx.serviceHolds(view.pageItems.single())
+        view.annotations.shots.mark(1)
+        val result = flushing()
+        fx.step()
+        fx.answer("markBoxes", boxes(1))
+        assertThat(result.getCompleted()).hasSize(1)
+        assertThat(fx.host.freezes).containsExactly(true, false)
+    }
+
+    @Test
+    fun `the frame is released when the flush times out waiting for the page`() {
+        fx.shotReady()
+        view.pageItems = listOf(fx.item(1))
+        fx.serviceHolds(view.pageItems.single())
+        view.annotations.shots.mark(1)
+        val result = flushing()
+        fx.step()
+        assertThat(fx.host.frozen).isTrue()   // the page never answers markBoxes
+        fx.tick(3_000)
+        assertThat(result.getCompleted()).hasSize(1)
+        assertThat(fx.host.freezes).containsExactly(true, false)
+        assertThat(view.annotationShot).isFalse()
+    }
+
+    @Test
+    fun `no freeze while nothing is shot`() {
+        view.annotations.gesture = GestureDraft(WebTool.RECT, GesturePoint(1f, 1f))
+        view.pageItems = listOf(fx.item(3))
+        fx.serviceHolds(view.pageItems.single())
+        view.annotations.shots.mark(3)
+        val result = flushing()
+        fx.tick(3_000)
+        assertThat(result.getCompleted()).hasSize(1)
+        assertThat(fx.host.freezes).isEmpty()
     }
 
     @Test

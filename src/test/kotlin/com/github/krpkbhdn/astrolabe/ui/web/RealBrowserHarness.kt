@@ -73,6 +73,9 @@ class RealBrowserHarness(private val name: String, private val fixture: String, 
         evaluate(RECORDER)
     }
 
+    /** The real host, for tests that drive it directly (a screenshot, a frame freeze); the page is the one [load] returned for. */
+    fun <T> onHost(block: (WebPageHost) -> T): T = block(host)
+
     /** Evaluates [expression] in the page (a promise is awaited) and returns its JSON value; a throw fails the test. */
     fun evaluate(expression: String): JsonNode {
         val prefix = "ev${++token}="

@@ -97,6 +97,14 @@ class FakePageHost : WebPageHost {
         hiddenChanges += hidden
     }
 
+    /** Every [freezeFrame] call in order, and the current state. */
+    val freezes = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+    val frozen: Boolean get() = freezes.lastOrNull() == true
+
+    override fun freezeFrame(frozen: Boolean) {
+        freezes += frozen
+    }
+
     override fun mouse(awtId: Int, xDip: Int, yDip: Int, button: Int, clickCount: Int, modifiers: Int) {
         mouseCalls += MouseCall(awtId, xDip, yDip, button, clickCount, modifiers)
     }

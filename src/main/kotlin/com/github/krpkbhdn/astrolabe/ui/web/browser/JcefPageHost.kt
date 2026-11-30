@@ -141,6 +141,12 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
         browser.setWindowlessFrameRate(if (hidden) HIDDEN_FRAME_RATE else VISIBLE_FRAME_RATE)
         if (!hidden) browser.invalidate()
     }
+    override fun freezeFrame(frozen: Boolean) {
+        if (closed.get()) return
+        pagePublisher.frozen = frozen
+        if (!frozen) browser.invalidate()   // the paints dropped meanwhile are not staged, so ask for a fresh one
+    }
+
     override fun runScript(js: String) = browser.executeJavaScript(js, pageState.value.url, 0)
     override fun key(event: KeyEvent) = browser.sendKeyEvent(event)
 

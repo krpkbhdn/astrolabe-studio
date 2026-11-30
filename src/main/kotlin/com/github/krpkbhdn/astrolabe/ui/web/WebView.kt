@@ -79,8 +79,8 @@ class WebView(val projectId: Long, val host: WebPageHost) {
     var stickyPick by mutableStateOf(false)
     /** A screenshot is being taken; the screenshot actions wait for it. */
     var shooting by mutableStateOf(false)
-    /** An annotated screenshot is being taken (at a send): manual captures wait, but input stays live. */
-    var annotationShot by mutableStateOf(false)
+    /** An annotated screenshot is being taken (at a send): manual captures wait, but input stays live. Not observable: no recomposition per shot. */
+    @Volatile var annotationShot = false
     /** The region-select overlay is up over the canvas. */
     var regionSelecting by mutableStateOf(false)
     /** Drawing tools, the unsaved drawing and the page selection. */
