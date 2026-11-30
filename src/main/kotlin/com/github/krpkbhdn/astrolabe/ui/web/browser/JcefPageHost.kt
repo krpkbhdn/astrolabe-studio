@@ -124,6 +124,7 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
     override fun back() = browser.also { markUserNavigation() }.goBack()
     override fun forward() = browser.also { markUserNavigation() }.goForward()
     override fun reload() = browser.also { markUserNavigation() }.reload()
+    override fun hardReload() = browser.also { markUserNavigation() }.reloadIgnoreCache()
     /** A same-document history step may fire no load event, so the mark expires on its own. */
     private fun markUserNavigation() = userNavigationDeadline.set(System.nanoTime() + USER_NAVIGATION_WINDOW_NANOS)
 
@@ -210,7 +211,7 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
     private fun inspectorQueries() = object : CefMessageRouterHandlerAdapter() {
         override fun onQuery(b: CefBrowser, f: CefFrame, id: Long, request: String, persistent: Boolean, cb: CefQueryCallback): Boolean {
             // Subframes run foreign pages: only the main frame may talk to the app.
-            if (f.isMain && request.length <= InspectorMessage.MAX_MESSAGE_CHARS && withinInspectorBudget(request)) emit(PageEvent.Inspector(request))
+            if (f.isMain && request.length <= InspectorMessage.maxChars(request) && withinInspectorBudget(request)) emit(PageEvent.Inspector(request))
             cb.success("")
             return true
         }
@@ -364,7 +365,7 @@ class JcefPageHost(app: CefApp, url: String = "about:blank", private val screens
         private const val SCREEN_DEPTH_PER_COMPONENT = 8
         private const val MAX_CONSOLE_CHARS = 8_000
         private const val WHEEL_UNITS_PER_PIXEL = 1.2
-        private val INSPECTOR_RESOURCES = listOf("00-core", "10-hover", "20-pins", "30-spacing", "40-audit", "50-similar", "60-contrast", "70-stack", "99-api")
+        private val INSPECTOR_RESOURCES = listOf("00-core", "05-geometry", "10-hover", "20-pins", "25-shapes", "30-spacing", "40-audit", "50-similar", "55-select", "60-contrast", "70-stack", "99-api")
             .map { "/web-review/inspector/$it.js" }
 
         private val paintScheduler: ScheduledExecutorService by lazy {

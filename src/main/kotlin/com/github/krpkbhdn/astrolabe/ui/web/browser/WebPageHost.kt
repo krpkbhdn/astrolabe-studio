@@ -41,6 +41,9 @@ interface WebPageHost : AutoCloseable {
     fun back()
     fun forward()
     fun reload()
+
+    /** Reloads without the cache (Ctrl+F5). */
+    fun hardReload()
     fun stop()
     fun resize(widthDip: Int, heightDip: Int, density: Float)
     fun focus(focused: Boolean)

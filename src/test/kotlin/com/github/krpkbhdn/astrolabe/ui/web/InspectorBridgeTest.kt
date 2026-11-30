@@ -20,6 +20,24 @@ class InspectorBridgeTest {
     }
 
     @Test
+    fun annotationCallsAreShapedAndEscaped() {
+        assertThat(InspectorBridge.anchorShape(nasty, "rect", listOf(PointDto(1.0, 2.0)), 3.0))
+            .startsWith("try{window.__astrolabe&&window.__astrolabe.anchorShape(\"a\\\"b")
+            .contains("""{"type":"rect","points":[{"x":1.0,"y":2.0}],"width":3.0}""")
+            .doesNotContain("</", "\n")
+        assertThat(InspectorBridge.marquee("commit", Rect(1.0, 2.0, 3.0, 4.0), "toggle"))
+            .contains("""("commit",{"x":1.0,"y":2.0,"w":3.0,"h":4.0},"toggle")""")
+        assertThat(InspectorBridge.selectAt(5.0, 6.0, "replace")).contains("""selectAt(5.0,6.0,"replace")""")
+        assertThat(InspectorBridge.clearSelection()).isEqualTo("try{window.__astrolabe&&window.__astrolabe.clearSelection()}catch(e){}")
+        assertThatThrownBy { InspectorBridge.marquee("x", Rect(0.0, 0.0, 1.0, 1.0), "replace") }.isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { InspectorBridge.selectAt(0.0, 0.0, "add") }.isInstanceOf(IllegalArgumentException::class.java)
+        val anchor = AnnotationAnchor(nasty, nasty, nasty, nasty, null)
+        val shape = AnnotationShapeDto("arrow", listOf(PointDto(0.0, 1.0)), listOf(PointDto(2.0, 3.0)), 4.0, anchor, listOf(anchor))
+        assertThat(InspectorBridge.setAnnotations(listOf(AnnotationPin("1", 1, anchor, "open", "drawing", listOf(shape), listOf(anchor)))))
+            .contains(""""kind":"drawing"""", """"shapes":[{""", """"targets":[{""", """"type":"arrow"""", """"covers":[{""").doesNotContain("</", "\n")
+    }
+
+    @Test
     fun callsAreGuardedAndShaped() {
         assertThat(InspectorBridge.clearPreview()).isEqualTo("try{window.__astrolabe&&window.__astrolabe.clearPreview()}catch(e){}")
         assertThat(InspectorBridge.setOptions(InspectorToggles(pick = true)))
@@ -54,5 +72,10 @@ class InspectorBridgeTest {
         assertThat(InspectorBridge.setOptions(InspectorToggles(similar = true, spacing = setOf(SpacingLayer.GAP, SpacingLayer.VALUES))))
             .contains("\"similar\":true,\"spacing\":[\"GAP\",\"VALUES\"]")
         assertThat(InspectorBridge.describeSelector(nasty, nasty)).doesNotContain("</", "\n")
+    }
+
+    @Test
+    fun captureBoxesCarriesItsRequestId() {
+        assertThat(InspectorBridge.captureBoxes("r-1")).isEqualTo("try{window.__astrolabe&&window.__astrolabe.captureBoxes(\"r-1\")}catch(e){}")
     }
 }

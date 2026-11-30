@@ -2,6 +2,7 @@ package com.github.krpkbhdn.astrolabe.ui.web
 
 import com.github.krpkbhdn.astrolabe.web.ElementAnchor
 import com.github.krpkbhdn.astrolabe.web.WebItem
+import com.github.krpkbhdn.astrolabe.web.WebShape
 import com.github.krpkbhdn.astrolabe.web.StyleChange as StoredStyleChange
 
 /** Mapping between what the page reports and what the backend stores. */
@@ -26,7 +27,22 @@ internal fun ElementAnchor.toPinAnchor(): AnnotationAnchor =
     AnnotationAnchor(selector(), xpath().orEmpty(), text().orEmpty(), tag().orEmpty(), rect()?.let { Rect(it.x(), it.y(), it.w(), it.h()) })
 
 /** The pin carries the item's stable number so the overlay and the list agree. */
-internal fun WebItem.toPin(): AnnotationPin = AnnotationPin(id().toString(), n(), anchor().toPinAnchor(), status().name.lowercase())
+internal fun WebItem.toPin(): AnnotationPin = AnnotationPin(
+    id().toString(), n(), anchor().toPinAnchor(), status().name.lowercase(),
+    kind = kind().name.lowercase(),
+    shapes = shapes().map(WebShape::toDto),
+    targets = targets().map { it.toPinAnchor() },
+    comment = comment().orEmpty(),
+)
+
+internal fun WebShape.toDto(): AnnotationShapeDto = AnnotationShapeDto(
+    type().name.lowercase(),
+    rel().map { PointDto(it.x(), it.y()) },
+    doc().map { PointDto(it.x(), it.y()) },
+    width(),
+    anchor()?.toPinAnchor(),
+    covers().map { it.toPinAnchor() },
+)
 
 internal fun List<StyleChange>.toStored(): List<StoredStyleChange> = map { StoredStyleChange(it.property, it.from, it.to) }
 

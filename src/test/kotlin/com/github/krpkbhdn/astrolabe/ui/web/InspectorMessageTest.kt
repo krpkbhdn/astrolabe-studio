@@ -36,7 +36,7 @@ class InspectorMessageTest {
             """{"type":"pick","target":{"selector":"a","classes":"x"}}""", """{"type":"pick","target":{"selector":"a","rect":{"x":"1"}}}""",
             """{"type":"pick","target":{"selector":"a","computed":{"a":[1]}}}""", """{"type":"pick","target":{"selector":"a","box":{}}}""",
             """{"type":"annotationClick","id":[]}""", """{"type":"annotationClick"}""", """{"type":"ready","url":{}}""",
-            deep, """{"type":"ready","url":"${"a".repeat(300_000)}"}""",
+            deep, """{"type":"ready","url":"${"a".repeat(600_000)}"}""",
         )
         bad.forEach { assertThat(InspectorMessage.parse(it)).describedAs(it?.take(40)).isNull() }
     }
@@ -123,6 +123,80 @@ class InspectorMessageTest {
         val hover = InspectorMessage.parse("""{"type":"annotationHover","id":"1","rect":{"x":-1e30,"y":5e9,"w":1,"h":1}}""") as InspectorMessage.AnnotationHover
         assertThat(hover.rect).isEqualTo(Rect(-1e6, 1e6, 1.0, 1.0))
         assertThat(InspectorMessage.parse("""{"type":"annotationHover","id":"1","rect":{"x":1e999,"y":0,"w":1,"h":1}}""")).isNull()
+    }
+
+    private val shape = """{"type":"rect","rel":[{"x":0.1,"y":0.2}],"doc":[{"x":10,"y":20}],"width":3,"anchor":$target,"covers":[$target]}"""
+
+    @Test
+    fun parsesShapeAnchored() {
+        val msg = InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r1","shape":$shape}""") as InspectorMessage.ShapeAnchored
+        assertThat(msg.reqId).isEqualTo("r1")
+        assertThat(msg.shape!!.type).isEqualTo("rect")
+        assertThat(msg.shape!!.rel).containsExactly(ShapePoint(0.1, 0.2))
+        assertThat(msg.shape!!.anchor.selector).isEqualTo("div > button.save")
+        assertThat(msg.shape!!.covers).hasSize(1)
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r1","shape":null}""")).isEqualTo(InspectorMessage.ShapeAnchored("r1", null))
+    }
+
+    @Test
+    fun shapeAnchoredCarriesTheCrossedMarksOnlyWhenThePageSendsThem() {
+        fun hits(extra: String) = (InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r1","shape":$shape$extra}""") as InspectorMessage.ShapeAnchored).hits
+        assertThat(hits("")).describedAs("an older page").isNull()
+        assertThat(hits(""","hits":[]""")).isEmpty()
+        assertThat(hits(""","hits":["3",1]""")).containsExactly(3L, 1L)
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r1","shape":null,"hits":["2"]}""")).isEqualTo(InspectorMessage.ShapeAnchored("r1", null, listOf(2L)))
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r1","shape":$shape,"hits":["x"]}""")).isNull()
+    }
+
+    @Test
+    fun rejectsBadShapeAnchored() {
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","shape":null}""")).isNull()
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r","shape":${shape.replace("\"rect\"", "\"blob\"")}}""")).isNull()
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r","shape":${shape.replace("\"x\":10", "\"x\":1e999")}}""")).isNull()
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r","shape":${shape.replace("\"width\":3", "\"width\":-1")}}""")).isNull()
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r","shape":${shape.replace("\"anchor\":$target,", "")}}""")).isNull()
+        val manyPoints = List(513) { """{"x":1,"y":1}""" }.joinToString(",")
+        assertThat(InspectorMessage.parse("""{"type":"shapeAnchored","reqId":"r","shape":${shape.replace("""[{"x":10,"y":20}]""", "[$manyPoints]")}}""")).isNull()
+    }
+
+    @Test
+    fun parsesSelectionAndCapsElements() {
+        val ok = """{"type":"selection","elements":[$target,$target],"count":2,"capped":false,"bbox":{"x":1,"y":2,"w":3,"h":4}}"""
+        val msg = InspectorMessage.parse(ok) as InspectorMessage.Selection
+        assertThat(msg.elements).hasSize(2)
+        assertThat(msg.bbox).isEqualTo(Rect(1.0, 2.0, 3.0, 4.0))
+        val tooMany = List(201) { target }.joinToString(",")
+        assertThat(InspectorMessage.parse("""{"type":"selection","elements":[$tooMany],"count":201,"capped":true}""")).isNull()
+        assertThat(InspectorMessage.parse("""{"type":"selection","elements":[],"capped":false}""")).isNull()
+        assertThat(InspectorMessage.parse("""{"type":"selection","elements":[],"count":0,"capped":false,"bbox":{"x":"a","y":0,"w":1,"h":1}}""")).isNull()
+    }
+
+    @Test
+    fun selectionCarriesTheContainerAndDroppedCount() {
+        val msg = InspectorMessage.parse("""{"type":"selection","elements":[$target],"count":1,"capped":false,"container":$target,"dropped":3}""") as InspectorMessage.Selection
+        assertThat(msg.container!!.selector).isEqualTo("div > button.save")
+        assertThat(msg.dropped).isEqualTo(3)
+        val none = InspectorMessage.parse("""{"type":"selection","elements":[],"count":0,"capped":false,"container":null}""") as InspectorMessage.Selection
+        assertThat(none.container).isNull()
+    }
+
+    @Test
+    fun parsesCaptureBoxesIgnoringAnyShapesFieldAndCapsTheTargets() {
+        val ok = """{"type":"captureBoxes","reqId":"r","shapes":[],"targets":[{"x":1,"y":2,"w":3,"h":4,"number":1}]}"""
+        val msg = InspectorMessage.parse(ok) as InspectorMessage.CaptureBoxes
+        assertThat(msg.targets.single().rect).isEqualTo(Rect(1.0, 2.0, 3.0, 4.0))
+        assertThat(InspectorMessage.parse("""{"type":"captureBoxes","reqId":"r","targets":[]}""")).isInstanceOf(InspectorMessage.CaptureBoxes::class.java)
+        val targets = List(201) { """{"x":1,"y":2,"w":3,"h":4,"number":1}""" }.joinToString(",")
+        assertThat(InspectorMessage.parse("""{"type":"captureBoxes","reqId":"r","shapes":[],"targets":[$targets]}""")).isNull()
+        assertThat(InspectorMessage.parse(ok.replace("\"x\":1,", "\"x\":1e999,"))).isNull()
+    }
+
+    @Test
+    fun theSizeCapIsSmallExceptForSelectionAnchorAndBoxMessages() {
+        assertThat(InspectorMessage.maxChars("""{"type":"hover","target":{}}""")).isEqualTo(InspectorMessage.MAX_MESSAGE_CHARS)
+        assertThat(InspectorMessage.maxChars("""{"type":"selection","elements":[]}""")).isEqualTo(InspectorMessage.MAX_LARGE_MESSAGE_CHARS)
+        assertThat(InspectorMessage.maxChars("""{"type":"shapeAnchored","reqId":"r"}""")).isEqualTo(InspectorMessage.MAX_LARGE_MESSAGE_CHARS)
+        assertThat(InspectorMessage.maxChars("""{"type":"captureBoxes","reqId":"r"}""")).isEqualTo(InspectorMessage.MAX_LARGE_MESSAGE_CHARS)
     }
 
     @Test

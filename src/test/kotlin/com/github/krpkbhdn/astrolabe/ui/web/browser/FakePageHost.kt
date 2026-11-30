@@ -71,6 +71,10 @@ class FakePageHost : WebPageHost {
         commands += "forward"
     }
 
+    override fun hardReload() {
+        commands += "hardReload"
+    }
+
     override fun reload() {
         commands += "reload"
     }
