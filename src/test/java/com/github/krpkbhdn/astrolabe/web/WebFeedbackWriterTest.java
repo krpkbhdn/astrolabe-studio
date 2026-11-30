@@ -164,7 +164,7 @@ class WebFeedbackWriterTest {
         assertThat(Files.readString(feedback.markdown())).contains("kind: `drawing`\n")
                 .contains("- ellipse around `div.card` `Pay`, doc box `10,20,100,50`\n")
                 .contains("  covers:\n  - `button.pay` `button` `Pay now`\n").contains("comment: `Circle it`");
-        assertThat(feedback.prompt()).contains("drawings in red").doesNotContain("\n");
+        assertThat(feedback.prompt()).contains("drawings: read").doesNotContain("\n");
     }
 
     @Test
@@ -201,8 +201,35 @@ class WebFeedbackWriterTest {
 
         var feedback = writer.write("shop", revision, List.of(page), List.of(item), temp.resolve("d"));
 
-        assertThat(Files.readString(feedback.markdown())).contains("comment: (none — decide from the marked area)");
-        assertThat(feedback.prompt()).contains("For an item without a comment").contains("act only when the intent is obvious").contains("ask the user what is meant").doesNotContain("remove it");
+        assertThat(Files.readString(feedback.markdown())).contains("comment: (none — decide from the marked area)")
+                .contains("looks like: scribble over");
+        assertThat(feedback.prompt()).contains("How to read the marks").contains("crossed out means remove it").doesNotContain("ask the user what is meant");
+    }
+
+    @Test
+    void marksGuideAppearsOnceAndOnlyWithDrawnItems() throws IOException {
+        var element = new WebItem(1, 9, 5, 1, anchor("p", null, ""), "", List.of(), WebItemStatus.OPEN, null, null);
+        var shape = new WebShape(WebShape.Type.RECT, lite("div", "div", ""), List.of(), List.of(new WebShape.Point(1, 2)), 3, List.of());
+        var selection = new WebItem(3, 9, 5, 3, anchor("ul", null, ""), "", List.of(), WebItemStatus.OPEN, null, null, WebItemKind.SELECTION,
+                List.of(), List.of(lite("li", "li", "A")));
+
+        var plain = Files.readString(writer.write("shop", revision, List.of(page), List.of(element), temp.resolve("a")).markdown());
+        var mixed = Files.readString(writer.write("shop", revision, List.of(page), List.of(element, drawing(shape), selection), temp.resolve("b")).markdown());
+
+        assertThat(plain).doesNotContain("How to read the marks");
+        assertThat(mixed.split("## How to read the marks", -1)).hasSize(2);
+        assertThat(mixed).contains("REMOVE that element").contains("`elements (N)`");
+        assertThat(mixed.indexOf("How to read the marks")).isLessThan(mixed.indexOf("## `/settings`"));
+    }
+
+    @Test
+    void freehandLineCarriesTheLooksLikeHint() throws IOException {
+        var box = new ElementAnchor("div.card", "/x", "div", null, new ElementAnchor.Rect(0, 0, 100, 100), "", "", "", Map.of());
+        var cross = new WebShape(WebShape.Type.FREEHAND, box, List.of(), List.of(new WebShape.Point(0, 0), new WebShape.Point(100, 100)), 3, List.of());
+
+        var md = Files.readString(writer.write("shop", revision, List.of(page), List.of(drawing(cross)), temp.resolve("d")).markdown());
+
+        assertThat(md).contains("- freehand over `div.card`, doc box `0,0,100,100`, looks like: crossing out (remove)\n");
     }
 
     @Test
